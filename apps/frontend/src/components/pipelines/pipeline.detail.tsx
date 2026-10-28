@@ -56,6 +56,7 @@ export const PipelineDetailView: FC<{ pipelineId: string }> = ({
   >([]);
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState('');
+  const [isScheduleLocked, setIsScheduleLocked] = useState(true);
   const scheduleWasModified = useRef(false);
   const hasInitializedSchedule = useRef(false);
   const serverScheduleSlots = data?.scheduleSlots ?? EMPTY_SCHEDULE_SLOTS;
@@ -318,11 +319,24 @@ export const PipelineDetailView: FC<{ pipelineId: string }> = ({
               {scheduleError}
             </div>
           )}
-          <PipelineScheduleEditor
-            value={draftScheduleSlots}
-            pipelineColor={data.color}
-            onChange={updateDraftSchedule}
-          />
+          <div className="relative">
+            <PipelineScheduleEditor
+              value={draftScheduleSlots}
+              pipelineColor={data.color}
+              onChange={updateDraftSchedule}
+            />
+            {isScheduleLocked && (
+              <button
+                type="button"
+                className="absolute inset-0 z-[40] flex items-center justify-center rounded-[10px] bg-black/30 cursor-pointer"
+                onClick={() => setIsScheduleLocked(false)}
+              >
+                <span className="rounded-[8px] bg-btnPrimary px-[16px] py-[8px] text-[14px] font-[600] text-btnText">
+                  {t('click_to_edit', 'Click to edit')}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
