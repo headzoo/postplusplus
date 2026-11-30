@@ -859,31 +859,38 @@ export class PostsService {
     const post = await this._postRepository.deletePost(orgId, group);
 
     if (post?.id) {
-      try {
-        const workflows = this._temporalService.client
-          .getRawClient()
-          ?.workflow.list({
-            query: `postId="${post.id}" AND ExecutionStatus="Running"`,
-          });
-
-        for await (const executionInfo of workflows) {
-          try {
-            const workflow =
-              await this._temporalService.client.getWorkflowHandle(
-                executionInfo.workflowId
-              );
-            if (
-              workflow &&
-              (await workflow.describe()).status.name !== 'TERMINATED'
-            ) {
-              await workflow.terminate();
-            }
-          } catch (err) {}
-        }
-      } catch (err) {}
+      await this.terminatePostWorkflows(post.id);
     }
 
     return { error: true };
+  }
+
+  private async terminatePostWorkflows(postId: string) {
+    try {
+      const workflows = this._temporalService.client
+        .getRawClient()
+        ?.workflow.list({
+          query: `postId="${postId}" AND ExecutionStatus="Running"`,
+        });
+
+      if (!workflows) {
+        return;
+      }
+
+      for await (const executionInfo of workflows) {
+        try {
+          const workflow = await this._temporalService.client.getWorkflowHandle(
+            executionInfo.workflowId
+          );
+          if (
+            workflow &&
+            (await workflow.describe()).status.name !== 'TERMINATED'
+          ) {
+            await workflow.terminate();
+          }
+        } catch (err) {}
+      }
+    } catch (err) {}
   }
 
   async countPostsFromDay(orgId: string, date: Date) {
@@ -902,27 +909,7 @@ export class PostsService {
     throwOnFailure = false,
     postNow = false
   ) {
-    try {
-      const workflows = this._temporalService.client
-        .getRawClient()
-        ?.workflow.list({
-          query: `postId="${postId}" AND ExecutionStatus="Running"`,
-        });
-
-      for await (const executionInfo of workflows) {
-        try {
-          const workflow = await this._temporalService.client.getWorkflowHandle(
-            executionInfo.workflowId
-          );
-          if (
-            workflow &&
-            (await workflow.describe()).status.name !== 'TERMINATED'
-          ) {
-            await workflow.terminate();
-          }
-        } catch (err) {}
-      }
-    } catch (err) {}
+    await this.terminatePostWorkflows(postId);
 
     if (state === 'DRAFT') {
       return;
@@ -1143,6 +1130,210 @@ export class PostsService {
     return '';
   }
 
+  // A published recurring post is one row, so future calendar cards are that
+  // same row projected forward. Saving one copies the series into a new
+  // scheduled post and leaves the row that already went out published.
+  private async prepareFutureRecurrence(orgId: string, body: CreatePostDto) {
+    if (body.type === 'now' || body.republish) {
+      throw new BadRequestException(
+        'Publishing now is separate from editing future occurrences'
+      );
+    }
+
+    const nextDate = dayjs.utc(body.date);
+    if (!nextDate.isAfter(dayjs.utc())) {
+      throw new BadRequestException(
+        'The next occurrence has to be in the future'
+      );
+    }
+
+    const existingRoots = [];
+    for (const post of body.posts) {
+      const rootId = post.value?.[0]?.id;
+      if (!rootId) {
+        throw new BadRequestException(
+          'Editing a future occurrence needs the published recurring post'
+        );
+      }
+      const existing = await this._postRepository.getPostById(rootId, orgId);
+      if (
+        !existing ||
+        existing.deletedAt ||
+        existing.state !== 'PUBLISHED' ||
+        !existing.intervalInDays
+      ) {
+        throw new BadRequestException(
+          'Only future occurrences of a recurring post that already published can be edited this way'
+        );
+      }
+      existingRoots.push(existing);
+    }
+
+    const keptIds = new Set(existingRoots.map((root) => root.id));
+    const removedIds = await this.otherPublishedRecurrences(
+      orgId,
+      existingRoots.map((root) => root.group),
+      keptIds
+    );
+    const newGroup = makeId(10);
+    for (const post of body.posts) {
+      post.group = newGroup;
+      for (const value of post.value) {
+        delete (value as { id?: string }).id;
+      }
+    }
+    if (body.type !== 'draft') {
+      body.type = 'schedule';
+    }
+    return [...existingRoots.map((root) => root.id), ...removedIds];
+  }
+
+  private async otherPublishedRecurrences(
+    orgId: string,
+    groups: string[],
+    keptIds: Set<string>
+  ) {
+    const removed: string[] = [];
+    for (const group of [...new Set(groups)]) {
+      const posts = await this._postRepository.getPostsByGroup(orgId, group);
+      for (const post of posts) {
+        if (
+          !post.parentPostId &&
+          post.state === 'PUBLISHED' &&
+          post.intervalInDays &&
+          !post.deletedAt &&
+          !keptIds.has(post.id)
+        ) {
+          removed.push(post.id);
+        }
+      }
+    }
+    return removed;
+  }
+
+  private async detachPublishedSeries(orgId: string, ids: string[]) {
+    await this._postRepository.stopRecurrence(orgId, ids);
+    await Promise.all(ids.map((id) => this.terminatePostWorkflows(id)));
+  }
+
+  private parsePostImages(image: string | null) {
+    try {
+      const parsed = JSON.parse(image || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  // Dragging a future occurrence onto a new time. Copies the series forward
+  // and leaves the post that already went out where it is.
+  private async moveFutureRecurrence(
+    orgId: string,
+    rootId: string,
+    date: string
+  ) {
+    const root = await this._postRepository.getPostById(rootId, orgId);
+    if (!root || root.deletedAt) {
+      throw new BadRequestException('Post not found');
+    }
+    if (root.parentPostId) {
+      throw new BadRequestException(
+        'This id belongs to a comment, pass the id of the main post'
+      );
+    }
+    if (root.state !== 'PUBLISHED' || !root.intervalInDays) {
+      throw new BadRequestException(
+        'Only future occurrences of a recurring post that already published can be moved this way'
+      );
+    }
+    if (!dayjs.utc(date).isAfter(dayjs.utc())) {
+      throw new BadRequestException(
+        'The next occurrence has to be in the future'
+      );
+    }
+
+    const groupPosts = await this._postRepository.getPostsByGroup(
+      orgId,
+      root.group
+    );
+    const roots = groupPosts.filter(
+      (post) =>
+        !post.parentPostId &&
+        post.state === 'PUBLISHED' &&
+        !!post.intervalInDays &&
+        !post.deletedAt
+    );
+    const newGroup = makeId(10);
+
+    for (const source of roots) {
+      const ordered = await this.getPostsRecursively(
+        source.id,
+        true,
+        orgId,
+        true
+      );
+      if (!ordered.length) {
+        continue;
+      }
+
+      let settings: Record<string, any> = {};
+      try {
+        settings = JSON.parse(source.settings || '{}');
+      } catch (err) {
+        settings = {};
+      }
+      if (!settings.__type && source.integration?.providerIdentifier) {
+        settings.__type = source.integration.providerIdentifier;
+      }
+
+      const tags = ((source as any).tags || [])
+        .map((tag: any) => tag?.tag?.name)
+        .filter(Boolean)
+        .map((name: string) => ({ value: name, label: name }));
+
+      const { posts } = await this._postRepository.createOrUpdatePost(
+        'schedule',
+        orgId,
+        date,
+        {
+          integration: { id: source.integrationId },
+          group: newGroup,
+          settings,
+          value: ordered.map((post, index) => ({
+            content: post.content,
+            delay: post.delay || 0,
+            image: this.parsePostImages(post.image),
+            ...(index === 0 && post.reference
+              ? { reference: post.reference as any }
+              : {}),
+          })),
+        } as any,
+        tags,
+        source.creationMethod,
+        source.intervalInDays || undefined,
+        true
+      );
+
+      if (!posts?.length || !source.integration?.providerIdentifier) {
+        continue;
+      }
+
+      await this.startWorkflow(
+        source.integration.providerIdentifier.split('-')[0].toLowerCase(),
+        posts[0].id,
+        orgId,
+        posts[0].state
+      );
+    }
+
+    await this.detachPublishedSeries(
+      orgId,
+      roots.map((post) => post.id)
+    );
+
+    return { id: root.id, publishDate: date };
+  }
+
   // A schedule-type save targeting an already-PUBLISHED post republishes it to
   // the platform: require the explicit `republish` opt-in instead. The message
   // doubles as the confirmation dialog for API/MCP automation.
@@ -1226,6 +1417,9 @@ export class PostsService {
   ): Promise<any[]> {
     const postList = [];
     let publishedPipelineItemIdToDetach: string | undefined;
+    const detachRecurrenceIds = body.futureRecurrence
+      ? await this.prepareFutureRecurrence(orgId, body)
+      : [];
     for (const post of body.posts) {
       const queuedPipelineItem = post.group
         ? await this._postRepository.getPipelineQueueItemForGroup(
@@ -1261,7 +1455,11 @@ export class PostsService {
           'createPost'
         );
       }
-      if (body.type === 'update' && post.value?.[0]?.id) {
+      if (
+        body.type === 'update' &&
+        post.value?.[0]?.id &&
+        !body.futureRecurrence
+      ) {
         const existing = await this._postRepository.getPostById(
           post.value[0].id,
           orgId
@@ -1349,7 +1547,7 @@ export class PostsService {
         body.tags,
         creationMethod,
         body.inter,
-        keepGroup || !!pipelineQueueItemId,
+        keepGroup || !!body.futureRecurrence || !!pipelineQueueItemId,
         pipelineQueueItemId
       );
 
@@ -1372,7 +1570,7 @@ export class PostsService {
         } else {
           start.catch((err) => {});
         }
-      } else if (posts[0].state === 'PUBLISHED') {
+      } else if (posts[0].state === 'PUBLISHED' && !body.futureRecurrence) {
         this.startEditWorkflow(
           post.settings.__type.split('-')[0].toLowerCase(),
           posts[0].id,
@@ -1392,6 +1590,10 @@ export class PostsService {
         orgId,
         publishedPipelineItemIdToDetach
       );
+    }
+
+    if (detachRecurrenceIds.length) {
+      await this.detachPublishedSeries(orgId, detachRecurrenceIds);
     }
 
     return postList;
@@ -1582,8 +1784,13 @@ export class PostsService {
     id: string,
     date: string,
     action: 'schedule' | 'update' = 'schedule',
-    republish = false
+    republish = false,
+    futureRecurrence = false
   ) {
+    if (futureRecurrence) {
+      return this.moveFutureRecurrence(orgId, id, date);
+    }
+
     const getPostById = await this._postRepository.getPostById(id, orgId);
 
     if (action === 'schedule' && !republish) {

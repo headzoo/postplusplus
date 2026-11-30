@@ -71,6 +71,10 @@ import {
   getHourBlockTop,
   useScrollToHour,
 } from '@gitroom/frontend/components/launches/helpers/use.scroll.to.hour';
+import {
+  isFutureRecurrence,
+  nextRecurrenceDate,
+} from '@gitroom/helpers/utils/recurrence.date';
 
 // Extend dayjs with necessary plugins
 extend(localizedFormat);
@@ -205,6 +209,8 @@ const usePostActions = (onMutate?: () => void) => {
 
   const editPost = useCallback(
     (loadPost: any, isDuplicate?: boolean) => async () => {
+      const editingFutureRecurrence =
+        !isDuplicate && isFutureRecurrence(loadPost);
       const post = {
         ...loadPost,
         publishDate: loadPost.actualDate || loadPost.publishDate,
@@ -253,13 +259,26 @@ const usePostActions = (onMutate?: () => void) => {
       const date = !isDuplicate
         ? null
         : (await (await fetch('/posts/find-slot')).json()).date;
-      const publishDate = dayjs
-        .utc(
-          date ||
-            focusedChannel?.posts?.[0]?.publishDate ||
-            data.posts[0].publishDate
-        )
-        .local();
+      const seriesAnchor =
+        loadPost.actualDate ||
+        focusedChannel?.posts?.[0]?.publishDate ||
+        data.posts[0].publishDate;
+      const publishDate = editingFutureRecurrence
+        ? dayjs
+            .utc(
+              nextRecurrenceDate(
+                new Date(seriesAnchor),
+                loadPost.intervalInDays
+              )
+            )
+            .local()
+        : dayjs
+            .utc(
+              date ||
+                focusedChannel?.posts?.[0]?.publishDate ||
+                data.posts[0].publishDate
+            )
+            .local();
       const ExistingData = !isDuplicate
         ? ExistingDataContextProvider
         : Fragment;
@@ -280,6 +299,7 @@ const usePostActions = (onMutate?: () => void) => {
               posts: focusedChannel?.posts || data.posts,
               settings: focusedChannel?.settings || data.settings,
               channels: orderedChannels,
+              editingFutureRecurrence,
             }}
           >
             <AddEditModal
@@ -1006,9 +1026,13 @@ export const CalendarColumn: FC<{
         // Find the post to check its state
         const post = posts.find((p) => p.id === item.id);
         let action: 'schedule' | 'update' = 'schedule';
+        // Future cards of a series that already published once are the same
+        // row projected forward. Moving one reschedules what hasn't been sent.
+        const futureRecurrence = !!post && isFutureRecurrence(post);
 
         // Check if post is already published or queued in the past
         if (
+          !futureRecurrence &&
           post &&
           (post.state === 'PUBLISHED' ||
             (post.state === 'QUEUE' &&
@@ -1091,20 +1115,31 @@ export const CalendarColumn: FC<{
           changeDate(postIds, getDate);
         }
 
-        const results = await Promise.all(
-          postIds.map((postId, index) =>
-            fetch(`/posts/${postId}/date`, {
-              method: 'PUT',
-              body: JSON.stringify({
-                date: nextDates[index].utc().format('YYYY-MM-DDTHH:mm:ss'),
-                action,
-                // published posts always confirm via the modal before reaching here;
-                // for QUEUE posts the flag is a no-op on the server
-                ...(action === 'schedule' ? { republish: true } : {}),
+        const results = futureRecurrence
+          ? [
+              await fetch(`/posts/${item.id}/date`, {
+                method: 'PUT',
+                body: JSON.stringify({
+                  date: getDate.utc().format('YYYY-MM-DDTHH:mm:ss'),
+                  action: 'schedule',
+                  futureRecurrence: true,
+                }),
               }),
-            })
-          )
-        );
+            ]
+          : await Promise.all(
+              postIds.map((postId, index) =>
+                fetch(`/posts/${postId}/date`, {
+                  method: 'PUT',
+                  body: JSON.stringify({
+                    date: nextDates[index].utc().format('YYYY-MM-DDTHH:mm:ss'),
+                    action,
+                    // published posts always confirm via the modal before reaching here;
+                    // for QUEUE posts the flag is a no-op on the server
+                    ...(action === 'schedule' ? { republish: true } : {}),
+                  }),
+                })
+              )
+            );
         if (results.every((response) => response.status !== 500)) {
           if (item.interval || action === 'schedule') {
             reloadCalendarView();

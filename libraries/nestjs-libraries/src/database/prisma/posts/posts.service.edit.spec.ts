@@ -55,6 +55,7 @@ jest.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({
 
 import { BadRequestException } from '@nestjs/common';
 import { PostsService } from './posts.service';
+import { nextRecurrenceDate } from '@gitroom/helpers/utils/recurrence.date';
 
 const createService = ({
   repository,
@@ -71,6 +72,9 @@ const createService = ({
       getPipelineQueueItemForGroup: jest.fn().mockResolvedValue(null),
       getPostById: jest.fn(),
       createOrUpdatePost: jest.fn(),
+      stopRecurrence: jest.fn().mockResolvedValue({ count: 0 }),
+      getPostsByGroup: jest.fn().mockResolvedValue([]),
+      getPost: jest.fn(),
       ...repository,
     } as any,
     {
@@ -416,5 +420,199 @@ describe('PostsService published post edits', () => {
       'org',
       'pipeline-item'
     );
+  });
+
+  const utcStamp = (date: Date) => date.toISOString().slice(0, 19);
+
+  it('updates a future occurrence without editing or republishing the post that already went out', async () => {
+    const anchor = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    const next = nextRecurrenceDate(anchor, 7);
+    const start = jest.fn().mockResolvedValue(undefined);
+    const stopRecurrence = jest.fn().mockResolvedValue({ count: 1 });
+    const createOrUpdatePost = jest
+      .fn()
+      .mockImplementation(async (_state, _org, _date, body) => ({
+        posts: [{ id: body.value[0].id, state: 'QUEUE' }],
+      }));
+    const service = createService({
+      repository: {
+        getPostById: jest.fn().mockResolvedValue({
+          id: 'post-1',
+          state: 'PUBLISHED',
+          publishDate: anchor,
+          intervalInDays: 7,
+          deletedAt: null,
+          integration: { providerIdentifier: 'linkedin' },
+        }),
+        createOrUpdatePost,
+        stopRecurrence,
+      },
+      integrationManager: {
+        getSocialIntegration: jest.fn().mockReturnValue({
+          stripLinks: () => false,
+        }),
+      },
+      temporal: { start },
+    });
+
+    await service.createPost(
+      'org',
+      {
+        type: 'schedule',
+        date: utcStamp(next),
+        shortLink: false,
+        inter: 7,
+        futureRecurrence: true,
+        tags: [],
+        posts: [
+          {
+            group: 'group-1',
+            integration: { id: 'int-1' },
+            settings: { __type: 'linkedin' },
+            value: [{ id: 'post-1', content: 'Updated', delay: 0, image: [] }],
+          },
+        ],
+      } as any,
+      'WEB'
+    );
+
+    const saved = createOrUpdatePost.mock.calls[0];
+    expect(saved[0]).toBe('schedule');
+    expect(saved[2]).toBe(utcStamp(next));
+    expect(saved[3].group).not.toBe('group-1');
+    expect(saved[3].value[0].id).not.toBe('post-1');
+    expect(saved[3].value[0].content).toBe('Updated');
+    expect(stopRecurrence).toHaveBeenCalledWith('org', ['post-1']);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(start).toHaveBeenCalledWith(
+      'postWorkflowV110',
+      expect.objectContaining({
+        args: [
+          expect.objectContaining({
+            postId: saved[3].value[0].id,
+            postNow: false,
+          }),
+        ],
+      })
+    );
+    expect(start).not.toHaveBeenCalledWith(
+      'postEditWorkflowV1',
+      expect.anything()
+    );
+  });
+
+  it('splits a published recurring series when the next occurrence moves', async () => {
+    const anchor = new Date('2026-01-01T10:00:00.000Z');
+    const movedTo = utcStamp(new Date(Date.now() + 40 * 24 * 60 * 60 * 1000));
+    const start = jest.fn().mockResolvedValue(undefined);
+    const stopRecurrence = jest.fn().mockResolvedValue({ count: 1 });
+    const createOrUpdatePost = jest
+      .fn()
+      .mockImplementation(async (_state, _org, _date, body) => ({
+        posts: [{ id: body.value[0].id, state: 'QUEUE' }],
+      }));
+    const service = createService({
+      repository: {
+        getPostById: jest.fn().mockResolvedValue({
+          id: 'post-1',
+          state: 'PUBLISHED',
+          publishDate: anchor,
+          intervalInDays: 7,
+          deletedAt: null,
+          integration: { providerIdentifier: 'x' },
+        }),
+        createOrUpdatePost,
+        stopRecurrence,
+      },
+      integrationManager: {
+        getSocialIntegration: jest.fn().mockReturnValue({
+          supportsEdit: () => false,
+          stripLinks: () => false,
+        }),
+      },
+      temporal: { start },
+    });
+
+    await service.createPost(
+      'org',
+      {
+        type: 'schedule',
+        date: movedTo,
+        shortLink: false,
+        inter: 14,
+        futureRecurrence: true,
+        tags: [],
+        posts: [
+          {
+            group: 'group-1',
+            integration: { id: 'int-1' },
+            settings: { __type: 'x' },
+            value: [{ id: 'post-1', content: 'Next', delay: 0, image: [] }],
+          },
+        ],
+      } as any,
+      'WEB'
+    );
+
+    const saved = createOrUpdatePost.mock.calls[0];
+    expect(saved[0]).toBe('schedule');
+    expect(saved[2]).toBe(movedTo);
+    expect(saved[3].group).not.toBe('group-1');
+    expect(saved[3].value[0].id).not.toBe('post-1');
+    expect(saved[3].value[0].content).toBe('Next');
+    expect(stopRecurrence).toHaveBeenCalledWith('org', ['post-1']);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(start).toHaveBeenCalledWith(
+      'postWorkflowV110',
+      expect.objectContaining({
+        args: [
+          expect.objectContaining({
+            postId: saved[3].value[0].id,
+            postNow: false,
+          }),
+        ],
+      })
+    );
+    expect(start).not.toHaveBeenCalledWith(
+      'postEditWorkflowV1',
+      expect.anything()
+    );
+  });
+
+  it('rejects a future-occurrence edit of a post that is not a published series', async () => {
+    const service = createService({
+      repository: {
+        getPostById: jest.fn().mockResolvedValue({
+          id: 'post-1',
+          state: 'PUBLISHED',
+          publishDate: new Date(),
+          intervalInDays: null,
+          deletedAt: null,
+          integration: { providerIdentifier: 'x' },
+        }),
+      },
+    });
+
+    await expect(
+      service.createPost(
+        'org',
+        {
+          type: 'schedule',
+          date: '2026-12-01T15:00:00',
+          shortLink: false,
+          futureRecurrence: true,
+          tags: [],
+          posts: [
+            {
+              group: 'group-1',
+              integration: { id: 'int-1' },
+              settings: { __type: 'x' },
+              value: [{ id: 'post-1', content: 'Next', delay: 0, image: [] }],
+            },
+          ],
+        } as any,
+        'WEB'
+      )
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

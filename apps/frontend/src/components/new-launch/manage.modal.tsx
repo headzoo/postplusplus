@@ -269,6 +269,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     rootPost?.state === 'QUEUE' ||
     (rootPost?.state === 'DRAFT' && !!rootPost?.publishDate);
   const isPublished = rootPost?.state === 'PUBLISHED';
+  const editingFutureRecurrence = !!existingData?.editingFutureRecurrence;
   const hasPipelineQueueItem = !!existingData?.pipelineQueueItemId;
   const hideScheduleControls = shouldHideComposerScheduleControls({
     isEditingExistingPost,
@@ -287,6 +288,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       : []
   ).filter((post) => post?.state === 'PUBLISHED');
   const cannotEditPublished =
+    !editingFutureRecurrence &&
     publishedRoots.length > 0 &&
     publishedRoots.some((post) => !(post as { canEdit?: boolean })?.canEdit);
 
@@ -513,6 +515,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           type = 'draft';
         }
       } else if (
+        !(editingFutureRecurrence && type !== 'now') &&
         !shouldEnqueueInPipeline &&
         (type === 'now' || type === 'schedule') &&
         (existingData?.posts?.[0]?.state === 'PUBLISHED' ||
@@ -744,6 +747,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       const data = {
         type,
         ...(!shouldQueueAtEnd && republish ? { republish } : {}),
+        ...(editingFutureRecurrence && type !== 'now'
+          ? { futureRecurrence: true }
+          : {}),
         ...(repeater ? { inter: repeater } : {}),
         tags,
         shortLink,
@@ -912,6 +918,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       selectPipeline,
       postReference,
       cannotEditPublished,
+      editingFutureRecurrence,
       selectedIntegrations,
       modal,
       t,
@@ -1000,9 +1007,17 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           </div>
         </section>
         <div className="col-span-2 mobile:col-span-1 select-none min-h-[84px] py-[20px] px-[20px] border-t border-newBorder flex flex-wrap items-center gap-[12px]">
-          <div className="flex items-center gap-[8px]">
+          <div className="flex items-center gap-[8px] min-w-0">
             {!dummy && !pipelineMode && (
               <RepeatComponent repeat={repeater} onChange={setRepeater} />
+            )}
+            {editingFutureRecurrence && (
+              <div className="text-[13px] font-[500] text-textColor max-w-[420px]">
+                {t(
+                  'editing_future_recurrence',
+                  'The post that already went out stays published. This updates every occurrence that has not been posted yet, starting with the next one.'
+                )}
+              </div>
             )}
           </div>
           <div className="flex-1 flex flex-wrap items-center justify-end gap-x-[8px] gap-y-[12px] min-w-0">
@@ -1189,6 +1204,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                         ? t('post_now', 'Post Now')
                         : !existingData?.integration
                         ? t('add_to_calendar', 'Add to calendar')
+                        : editingFutureRecurrence
+                        ? t('update', 'Update')
                         : isPublished
                         ? t('schedule', 'Schedule')
                         : existingData?.posts?.[0]?.state === 'DRAFT'

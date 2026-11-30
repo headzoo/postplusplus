@@ -119,6 +119,12 @@ export class CreatePostDto {
   @IsBoolean()
   republish?: boolean;
 
+  // Edit the occurrences that have not been sent yet. The post that already
+  // went out stays published and is not sent again.
+  @IsOptional()
+  @IsBoolean()
+  futureRecurrence?: boolean;
+
   @IsDefined()
   @IsDateString()
   date: string;

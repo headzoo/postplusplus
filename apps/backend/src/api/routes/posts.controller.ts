@@ -289,9 +289,18 @@ export class PostsController {
     // 'update' is the safe default: clients that don't send an action must
     // never requeue (and thereby republish) a post by accident
     @Body('action') action: 'schedule' | 'update' = 'update',
-    @Body('republish') republish = false
+    @Body('republish') republish = false,
+    // Move the not-yet-posted occurrences of a published recurring series.
+    @Body('futureRecurrence') futureRecurrence = false
   ) {
-    return this._postsService.changeDate(org.id, id, date, action, republish);
+    return this._postsService.changeDate(
+      org.id,
+      id,
+      date,
+      action,
+      republish,
+      futureRecurrence
+    );
   }
 
   @Post('/separate-posts')

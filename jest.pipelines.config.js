@@ -114,6 +114,7 @@ module.exports = {
     '<rootDir>/libraries/nestjs-libraries/src/database/prisma/users/users.repository.dismissed-alerts.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/dtos/users/dismissed-alert.dto.spec.ts',
     '<rootDir>/libraries/helpers/src/utils/posts.list.minify.spec.ts',
+    '<rootDir>/libraries/helpers/src/utils/recurrence.date.spec.ts',
     '<rootDir>/libraries/helpers/src/utils/count.length.spec.ts',
     '<rootDir>/libraries/helpers/src/utils/strip.html.validation.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/imgflip/**/*.spec.ts',

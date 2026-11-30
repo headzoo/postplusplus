@@ -698,6 +698,22 @@ export class PostsRepository {
     });
   }
 
+  stopRecurrence(orgId: string, ids: string[]) {
+    if (!ids.length) {
+      return { count: 0 };
+    }
+    return this._post.model.post.updateMany({
+      where: {
+        organizationId: orgId,
+        id: { in: ids },
+        deletedAt: null,
+      },
+      data: {
+        intervalInDays: null,
+      },
+    });
+  }
+
   async changeDate(
     orgId: string,
     id: string,
