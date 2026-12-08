@@ -11,9 +11,11 @@ import {
 import { parseSkillFilename } from '@gitroom/nestjs-libraries/upload/context-document.upload.validation';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
+import { getPipelineRepeatDate } from './pipeline.schedule';
 
 const QUEUE_POSITION_INCREMENT = 1024;
 const TRANSACTION_ATTEMPTS = 3;
+const MAX_RECURRING_ITEMS_PER_SWEEP = 100;
 
 class PipelineQueueChangedError extends Error {}
 class PipelineScheduleRevisionChangedError extends Error {}
@@ -313,7 +315,11 @@ export class PipelineRepository {
         );
         if (removedIntegrationIds.length) {
           const queued = await tx.pipelineQueueItem.findFirst({
-            where: { pipelineId: id, status: 'QUEUED', deletedAt: null },
+            where: {
+              pipelineId: id,
+              status: { in: ['QUEUED', 'RECURRING'] },
+              deletedAt: null,
+            },
             select: { id: true },
           });
           if (queued) {
@@ -693,7 +699,7 @@ export class PipelineRepository {
       const items = await tx.pipelineQueueItem.findMany({
         where: {
           pipelineId: id,
-          status: { in: ['QUEUED', 'FAILED'] },
+          status: { in: ['QUEUED', 'FAILED', 'RECURRING'] },
           deletedAt: null,
         },
         select: { id: true },
@@ -741,7 +747,8 @@ export class PipelineRepository {
     orgId: string,
     pipelineId: string,
     group: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    intervalInDays?: number
   ) {
     return this.withSerializableRetry(async (tx) => {
       const pipeline = await tx.pipeline.findFirst({
@@ -796,6 +803,7 @@ export class PipelineRepository {
           pipelineId,
           group,
           ...(idempotencyKey ? { idempotencyKey } : {}),
+          ...(intervalInDays ? { intervalInDays } : {}),
           position: (last?.position || 0) + QUEUE_POSITION_INCREMENT,
           status: 'CREATING',
         },
@@ -1089,6 +1097,15 @@ export class PipelineRepository {
           pipeline: { organizationId: orgId, deletedAt: null },
         },
         include: {
+          pipeline: {
+            select: {
+              timezone: true,
+              active: true,
+              scheduleSlots: {
+                orderBy: [{ dayOfWeek: 'asc' }, { minuteOfDay: 'asc' }],
+              },
+            },
+          },
           posts: {
             where: { parentPostId: null, deletedAt: null },
             include: {
@@ -1101,6 +1118,24 @@ export class PipelineRepository {
       });
       if (!item) {
         return null;
+      }
+
+      if (item.intervalInDays) {
+        await this.cloneQueueItemPostsToPipeline(
+          tx,
+          orgId,
+          item.id,
+          item.pipelineId,
+          item.pipeline,
+          {
+            intervalInDays: item.intervalInDays,
+            repeatAt: getPipelineRepeatDate(
+              publishDate,
+              item.intervalInDays,
+              item.pipeline.timezone
+            ),
+          }
+        );
       }
 
       await tx.post.updateMany({
@@ -1118,7 +1153,11 @@ export class PipelineRepository {
       });
       await tx.pipelineQueueItem.update({
         where: { id: item.id },
-        data: { status: 'REMOVED', deletedAt: new Date() },
+        data: {
+          status: 'REMOVED',
+          deletedAt: new Date(),
+          intervalInDays: null,
+        },
       });
 
       return {
@@ -1246,6 +1285,188 @@ export class PipelineRepository {
     });
   }
 
+  async materializeRecurringItems() {
+    const items = await this._queueItem.model.pipelineQueueItem.findMany({
+      where: {
+        intervalInDays: { not: null },
+        deletedAt: null,
+        pipeline: { deletedAt: null },
+        OR: [
+          { status: { in: ['PUBLISHED', 'FAILED'] } },
+          {
+            status: 'PUBLISHING',
+            posts: {
+              none: {
+                parentPostId: null,
+                deletedAt: null,
+                state: { not: 'PUBLISHED' },
+              },
+            },
+          },
+        ],
+      },
+      orderBy: [{ claimedAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+      take: MAX_RECURRING_ITEMS_PER_SWEEP,
+    });
+    let created = 0;
+    let failed = 0;
+    for (const { id } of items) {
+      try {
+        const repeated = await this.withSerializableRetry((tx) =>
+          this.createNextRepeat(tx, id)
+        );
+        if (repeated) {
+          created++;
+        }
+      } catch (error) {
+        failed++;
+      }
+    }
+    return { created, failed };
+  }
+
+  private async createNextRepeat(tx: any, itemId: string) {
+    const item = await tx.pipelineQueueItem.findFirst({
+      where: {
+        id: itemId,
+        intervalInDays: { not: null },
+        status: { in: ['PUBLISHING', 'PUBLISHED', 'FAILED'] },
+        deletedAt: null,
+        pipeline: { deletedAt: null },
+      },
+      include: {
+        pipeline: {
+          select: {
+            organizationId: true,
+            timezone: true,
+            active: true,
+            scheduleSlots: {
+              orderBy: [{ dayOfWeek: 'asc' }, { minuteOfDay: 'asc' }],
+            },
+          },
+        },
+        posts: {
+          where: { parentPostId: null, deletedAt: null },
+          select: { state: true },
+        },
+        slotExecutions: {
+          orderBy: { scheduledFor: 'desc' },
+          take: 1,
+          select: { scheduledFor: true },
+        },
+      },
+    });
+    if (!item) {
+      return false;
+    }
+    if (
+      item.status === 'PUBLISHING' &&
+      (!item.posts.length ||
+        item.posts.some((post: any) => post.state !== 'PUBLISHED'))
+    ) {
+      return false;
+    }
+    const anchor =
+      item.slotExecutions[0]?.scheduledFor ||
+      item.publishedAt ||
+      item.failedAt ||
+      item.claimedAt;
+    const repeated = anchor
+      ? await this.cloneQueueItemPostsToPipeline(
+          tx,
+          item.pipeline.organizationId,
+          item.id,
+          item.pipelineId,
+          item.pipeline,
+          {
+            intervalInDays: item.intervalInDays,
+            repeatAt: getPipelineRepeatDate(
+              anchor,
+              item.intervalInDays,
+              item.pipeline.timezone
+            ),
+          }
+        )
+      : null;
+    await tx.pipelineQueueItem.update({
+      where: { id: item.id },
+      data: { intervalInDays: null },
+    });
+    return !!repeated;
+  }
+
+  async stopRepeating(orgId: string, itemId: string) {
+    return this.withSerializableRetry(async (tx) => {
+      const item = await tx.pipelineQueueItem.findFirst({
+        where: {
+          id: itemId,
+          intervalInDays: { not: null },
+          deletedAt: null,
+          pipeline: { organizationId: orgId, deletedAt: null },
+        },
+      });
+      if (!item) {
+        return null;
+      }
+      if (item.status !== 'RECURRING') {
+        return tx.pipelineQueueItem.update({
+          where: { id: item.id },
+          data: { intervalInDays: null, repeatAt: null },
+        });
+      }
+      const deletedAt = new Date();
+      await tx.post.updateMany({
+        where: {
+          pipelineQueueItemId: item.id,
+          organizationId: orgId,
+          deletedAt: null,
+        },
+        data: { deletedAt },
+      });
+      return tx.pipelineQueueItem.update({
+        where: { id: item.id },
+        data: { status: 'REMOVED', deletedAt },
+      });
+    });
+  }
+
+  async setQueueItemInterval(
+    orgId: string,
+    itemId: string,
+    intervalInDays: number
+  ) {
+    return this.withSerializableRetry(async (tx) => {
+      const item = await tx.pipelineQueueItem.findFirst({
+        where: {
+          id: itemId,
+          status: { in: ['QUEUED', 'RECURRING'] },
+          deletedAt: null,
+          pipeline: { organizationId: orgId, deletedAt: null },
+        },
+        include: { pipeline: { select: { timezone: true } } },
+      });
+      if (!item) {
+        return null;
+      }
+      return tx.pipelineQueueItem.update({
+        where: { id: item.id },
+        data: {
+          intervalInDays,
+          ...(item.repeatAt && item.intervalInDays
+            ? {
+                repeatAt: getPipelineRepeatDate(
+                  item.repeatAt,
+                  intervalInDays - item.intervalInDays,
+                  item.pipeline.timezone
+                ),
+              }
+            : {}),
+        },
+      });
+    });
+  }
+
   async getItem(orgId: string, itemId: string) {
     return this._queueItem.model.pipelineQueueItem.findFirst({
       where: {
@@ -1287,7 +1508,7 @@ export class PipelineRepository {
     const items = await tx.pipelineQueueItem.findMany({
       where: {
         pipelineId,
-        status: { in: ['QUEUED', 'PUBLISHED', 'REMOVED'] },
+        status: { in: ['QUEUED', 'PUBLISHED', 'REMOVED', 'RECURRING'] },
         posts: { some: { deletedAt: null } },
       },
       include: {
@@ -1373,7 +1594,8 @@ export class PipelineRepository {
       timezone: string;
       active: boolean;
       scheduleSlots: { dayOfWeek: number; minuteOfDay: number }[];
-    }
+    },
+    repeat?: { intervalInDays: number; repeatAt: Date }
   ) {
     const sourcePosts = await tx.post.findMany({
       where: {
@@ -1393,29 +1615,40 @@ export class PipelineRepository {
       return null;
     }
 
-    const lastQueued = await tx.pipelineQueueItem.findFirst({
-      where: {
-        pipelineId: destinationPipelineId,
-        status: PipelineQueueItemStatus.QUEUED,
-        deletedAt: null,
-      },
-      orderBy: [{ position: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true },
-    });
-    const position = await this.positionFor(
-      tx,
-      destinationPipelineId,
-      undefined,
-      undefined,
-      lastQueued?.id
-    );
+    const lastQueued = repeat
+      ? null
+      : await tx.pipelineQueueItem.findFirst({
+          where: {
+            pipelineId: destinationPipelineId,
+            status: PipelineQueueItemStatus.QUEUED,
+            deletedAt: null,
+          },
+          orderBy: [
+            { position: 'desc' },
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
+          select: { id: true },
+        });
+    const position = repeat
+      ? 0
+      : await this.positionFor(
+          tx,
+          destinationPipelineId,
+          undefined,
+          undefined,
+          lastQueued?.id
+        );
     const newGroup = makeId(10);
     const queueItem = await tx.pipelineQueueItem.create({
       data: {
         pipelineId: destinationPipelineId,
         group: newGroup,
         position,
-        status: PipelineQueueItemStatus.QUEUED,
+        status: repeat
+          ? PipelineQueueItemStatus.RECURRING
+          : PipelineQueueItemStatus.QUEUED,
+        ...(repeat || {}),
       },
     });
 
@@ -1434,7 +1667,7 @@ export class PipelineRepository {
             publishDate: new Date(),
             settings: source.settings,
             image: source.image,
-            intervalInDays: source.intervalInDays,
+            intervalInDays: null,
             creationMethod: source.creationMethod,
             pipelineQueueItemId: queueItem.id,
             ...(parentPostId ? { parentPostId } : {}),

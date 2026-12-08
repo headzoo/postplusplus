@@ -513,6 +513,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           }
         } else {
           type = 'draft';
+          shouldQueueAtEnd =
+            existingData?.pipelineQueueItemStatus !== 'RECURRING';
         }
       } else if (
         !(editingFutureRecurrence && type !== 'now') &&
@@ -750,7 +752,11 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         ...(editingFutureRecurrence && type !== 'now'
           ? { futureRecurrence: true }
           : {}),
-        ...(repeater ? { inter: repeater } : {}),
+        ...(repeater
+          ? { inter: repeater }
+          : existingData?.pipelineQueueItemStatus === 'QUEUED'
+          ? { inter: 0 }
+          : {}),
         tags,
         shortLink,
         date: date.utc().format('YYYY-MM-DDTHH:mm:ss'),
@@ -761,6 +767,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
             pipelineId: selectedPipeline!.id,
             post: {
               type: 'draft' as const,
+              ...(repeater ? { inter: repeater } : {}),
               tags,
               shortLink,
               posts,
@@ -1008,7 +1015,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         </section>
         <div className="col-span-2 mobile:col-span-1 select-none min-h-[84px] py-[20px] px-[20px] border-t border-newBorder flex flex-wrap items-center gap-[12px]">
           <div className="flex items-center gap-[8px] min-w-0">
-            {!dummy && !pipelineMode && (
+            {!dummy && (
               <RepeatComponent repeat={repeater} onChange={setRepeater} />
             )}
             {editingFutureRecurrence && (
@@ -1022,17 +1029,18 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           </div>
           <div className="flex-1 flex flex-wrap items-center justify-end gap-x-[8px] gap-y-[12px] min-w-0">
             <div className="flex items-center gap-[8px] min-w-0 tablet:w-full tablet:justify-end">
-              {existingData?.integration && (
-                <button
-                  onClick={deletePost}
-                  className="cursor-pointer flex text-[#FF3F3F] gap-[8px] items-center text-[15px] font-[600]"
-                >
-                  <div>
-                    <TrashIcon />
-                  </div>
-                  <div>{t('delete_post', 'Delete Post')}</div>
-                </button>
-              )}
+              {existingData?.integration &&
+                existingData?.pipelineQueueItemStatus !== 'RECURRING' && (
+                  <button
+                    onClick={deletePost}
+                    className="cursor-pointer flex text-[#FF3F3F] gap-[8px] items-center text-[15px] font-[600]"
+                  >
+                    <div>
+                      <TrashIcon />
+                    </div>
+                    <div>{t('delete_post', 'Delete Post')}</div>
+                  </button>
+                )}
               {!dummy && !existingData?.integration && (
                 <>
                   <select
@@ -1219,19 +1227,22 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                     )}
                   </button>
 
-                  {!dummy && publishingMode === 'manual' && !pipelineMode && (
-                    <button
-                      onClick={schedule('now')}
-                      disabled={
-                        selectedIntegrations.length === 0 || loading || locked
-                      }
-                      className="rounded-[8px] z-[300] disabled:cursor-not-allowed disabled:opacity-80 hidden group-hover:flex absolute bottom-[100%] -left-[12px] p-[12px] w-[206px] bg-newBgColorInner"
-                    >
-                      <div className="text-white rounded-[8px] bg-[#D82D7E] h-[44px] w-full flex justify-center items-center post-now">
-                        {t('post_now', 'Post Now')}
-                      </div>
-                    </button>
-                  )}
+                  {!dummy &&
+                    publishingMode === 'manual' &&
+                    !pipelineMode &&
+                    existingData?.pipelineQueueItemStatus !== 'RECURRING' && (
+                      <button
+                        onClick={schedule('now')}
+                        disabled={
+                          selectedIntegrations.length === 0 || loading || locked
+                        }
+                        className="rounded-[8px] z-[300] disabled:cursor-not-allowed disabled:opacity-80 hidden group-hover:flex absolute bottom-[100%] -left-[12px] p-[12px] w-[206px] bg-newBgColorInner"
+                      >
+                        <div className="text-white rounded-[8px] bg-[#D82D7E] h-[44px] w-full flex justify-center items-center post-now">
+                          {t('post_now', 'Post Now')}
+                        </div>
+                      </button>
+                    )}
                 </div>
               )}
             </div>

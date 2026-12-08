@@ -422,6 +422,92 @@ describe('PostsService published post edits', () => {
     );
   });
 
+  it('keeps a Pipeline repeat interval on the queue item instead of the posts', async () => {
+    const createOrUpdatePost = jest.fn().mockResolvedValue({
+      posts: [{ id: 'post-1', state: 'DRAFT' }],
+    });
+    const setQueueItemInterval = jest.fn().mockResolvedValue({});
+    const stopRepeating = jest.fn().mockResolvedValue({});
+    const service = new PostsService(
+      {
+        getPipelineQueueItemForGroup: jest.fn().mockResolvedValue({
+          pipelineQueueItem: {
+            id: 'pipeline-item',
+            status: 'RECURRING',
+            deletedAt: null,
+          },
+        }),
+        getPostById: jest.fn(),
+        createOrUpdatePost,
+      } as any,
+      {
+        getSocialIntegration: jest.fn().mockReturnValue({
+          stripLinks: () => false,
+        }),
+      } as any,
+      {
+        getIntegrationById: jest.fn().mockResolvedValue({}),
+      } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {
+        client: {
+          getRawClient: () => ({
+            workflow: { start: jest.fn().mockResolvedValue(undefined) },
+          }),
+        },
+      } as any,
+      {} as any,
+      {
+        isLikerSyncPausedForIntegration: jest.fn().mockResolvedValue(false),
+      } as any,
+      {
+        prepareLeadCaptureLinks: jest.fn(
+          async ({ values }: { values: { content: string }[] }) =>
+            values.map(({ content }) => content)
+        ),
+      } as any,
+      { setQueueItemInterval, stopRepeating } as any
+    );
+    const body = {
+      type: 'draft',
+      date: '2026-08-20T12:00:00',
+      shortLink: false,
+      tags: [],
+      posts: [
+        {
+          group: 'group-1',
+          integration: { id: 'int-1' },
+          settings: { __type: 'x' },
+          value: [{ id: 'post-1', content: 'Edited', delay: 0, image: [] }],
+        },
+      ],
+    };
+
+    await service.createPost('org', { ...body, inter: 14 } as any, 'WEB');
+
+    expect(createOrUpdatePost.mock.calls[0][6]).toBeUndefined();
+    expect(createOrUpdatePost.mock.calls[0][8]).toBe('pipeline-item');
+    expect(setQueueItemInterval).toHaveBeenCalledWith(
+      'org',
+      'pipeline-item',
+      14
+    );
+
+    await service.createPost('org', { ...body, inter: 0 } as any, 'WEB');
+    await service.createPost('org', body as any, 'WEB');
+    expect(setQueueItemInterval).toHaveBeenCalledTimes(1);
+    expect(stopRepeating).not.toHaveBeenCalled();
+
+    await expect(
+      service.createPost('org', { ...body, type: 'now' } as any, 'WEB')
+    ).rejects.toThrow('A waiting Pipeline repeat cannot be scheduled manually');
+    await expect(
+      service.createPost('org', { ...body, inter: -3 } as any, 'WEB')
+    ).rejects.toThrow('Pipeline repeat interval');
+  });
+
   const utcStamp = (date: Date) => date.toISOString().slice(0, 19);
 
   it('updates a future occurrence without editing or republishing the post that already went out', async () => {

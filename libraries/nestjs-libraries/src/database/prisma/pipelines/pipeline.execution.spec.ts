@@ -635,8 +635,112 @@ describe('Pipeline execution', () => {
         state: 'QUEUE',
         publishDate: new Date(scheduledFor),
         error: null,
+        intervalInDays: null,
       },
     });
+  });
+
+  it('claims a due repeat ahead of the queue and keeps its interval on the item', async () => {
+    const repeat = {
+      ...queueItem(),
+      id: 'repeat-1',
+      status: 'RECURRING',
+      intervalInDays: 7,
+    };
+    const tx = {
+      pipeline: { findUnique: jest.fn().mockResolvedValue(pipeline()) },
+      pipelineSlotExecution: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn(async ({ data }) => ({ id: 'execution', ...data })),
+      },
+      pipelineQueueItem: {
+        findFirst: jest.fn().mockResolvedValueOnce(repeat),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      post: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const repository = new PipelineExecutionRepository(
+      { model: {} } as any,
+      {
+        model: {
+          $transaction: (run: (value: any) => any) => run(tx),
+        },
+      } as any
+    );
+
+    await expect(
+      repository.claimSlot({
+        ...request,
+        nowUtc: '2026-08-10T09:00:00.000Z',
+      })
+    ).resolves.toMatchObject({ outcome: 'CLAIMED', queueItemId: 'repeat-1' });
+    expect(tx.pipelineQueueItem.findFirst).toHaveBeenCalledTimes(1);
+    expect(tx.pipelineQueueItem.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          pipelineId: 'pipeline',
+          status: 'RECURRING',
+          repeatAt: { lte: new Date(scheduledFor) },
+          deletedAt: null,
+          posts: { some: { deletedAt: null } },
+        },
+      })
+    );
+    expect(tx.pipelineQueueItem.updateMany).toHaveBeenCalledWith({
+      where: { id: 'repeat-1', status: 'RECURRING', deletedAt: null },
+      data: expect.objectContaining({
+        status: 'PUBLISHING',
+        repeatAt: null,
+        intervalInDays: 7,
+      }),
+    });
+  });
+
+  it('moves an interval left on queued posts onto the item when it is claimed', async () => {
+    const item = queueItem();
+    const tx = {
+      pipeline: { findUnique: jest.fn().mockResolvedValue(pipeline()) },
+      pipelineSlotExecution: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn(async ({ data }) => ({ id: 'execution', ...data })),
+      },
+      pipelineQueueItem: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({
+            ...item,
+            status: 'QUEUED',
+            posts: [{ ...item.posts[0], intervalInDays: 14 }],
+          }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      post: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const repository = new PipelineExecutionRepository(
+      { model: {} } as any,
+      {
+        model: {
+          $transaction: (run: (value: any) => any) => run(tx),
+        },
+      } as any
+    );
+
+    await expect(
+      repository.claimSlot({
+        ...request,
+        nowUtc: '2026-08-10T09:00:00.000Z',
+      })
+    ).resolves.toMatchObject({ outcome: 'CLAIMED' });
+    expect(tx.pipelineQueueItem.updateMany).toHaveBeenCalledWith({
+      where: { id: 'item-1', status: 'QUEUED', deletedAt: null },
+      data: expect.objectContaining({ intervalInDays: 14 }),
+    });
+    expect(tx.post.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ intervalInDays: null }),
+      })
+    );
   });
 
   it('projects each current weekly slot in chronological order without catch-up', async () => {

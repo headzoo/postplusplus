@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Activity, ActivityMethod } from 'nestjs-temporal-core';
 import { PipelineExecutionRepository } from '@gitroom/nestjs-libraries/database/prisma/pipelines/pipeline.execution.repository';
+import { PipelineRepository } from '@gitroom/nestjs-libraries/database/prisma/pipelines/pipeline.repository';
 import {
   ClaimPipelineSlotRequest,
   ClaimPipelineSlotResponse,
@@ -25,13 +26,17 @@ export class PipelineActivity {
   constructor(
     private _pipelineExecutionRepository: PipelineExecutionRepository,
     private _adminScheduleLogService: AdminScheduleLogService,
-    private _notificationService: NotificationService
+    private _notificationService: NotificationService,
+    private _pipelineRepository: PipelineRepository
   ) {}
 
   @ActivityMethod()
   async discoverDuePipelineSlots(
     request: DiscoverDuePipelineSlotsRequest
   ): Promise<DiscoverDuePipelineSlotsResponse> {
+    if (!request.after) {
+      await this.materializeRecurringItems(request);
+    }
     try {
       const discovered =
         await this._pipelineExecutionRepository.discoverDueSlots(request);
@@ -58,6 +63,33 @@ export class PipelineActivity {
         },
       });
       throw error;
+    }
+  }
+
+  private async materializeRecurringItems(
+    request: DiscoverDuePipelineSlotsRequest
+  ) {
+    try {
+      const { created, failed } =
+        await this._pipelineRepository.materializeRecurringItems();
+      if (created > 0 || failed > 0) {
+        await this._adminScheduleLogService.append({
+          scheduleKey: 'post-workflows',
+          ...(failed > 0 ? { level: 'ERROR' as const } : {}),
+          message: `Created ${created} recurring pipeline repeat(s)`,
+          meta: { nowUtc: request.nowUtc, created, failed },
+        });
+      }
+    } catch (error) {
+      await this._adminScheduleLogService.append({
+        scheduleKey: 'post-workflows',
+        level: 'ERROR',
+        message: 'Failed to create recurring pipeline repeats',
+        meta: {
+          nowUtc: request.nowUtc,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
     }
   }
 

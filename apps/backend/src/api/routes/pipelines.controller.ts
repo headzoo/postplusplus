@@ -110,6 +110,9 @@ export class PipelinesController {
     if (body.action === 'delete') {
       return this._pipelineService.deleteItem(org.id, itemId);
     }
+    if (body.action === 'stop-repeat') {
+      return this._pipelineService.stopRepeating(org.id, itemId);
+    }
     return this._pipelineService.detachItem(org.id, itemId);
   }
 

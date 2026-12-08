@@ -78,10 +78,17 @@ export class PipelineManager {
       );
     }
 
+    const { inter, ...post } = body.post;
+    if (inter !== undefined && (!Number.isInteger(inter) || inter < 1)) {
+      throw new BadRequestException(
+        'Pipeline repeat interval must be a whole number of days'
+      );
+    }
+
     const group = makeId(10);
     const draft = await this._postsService.mapTypeToPost(
       {
-        ...body.post,
+        ...post,
         type: 'draft',
         date: new Date().toISOString(),
         posts: body.post.posts.map((post) => ({ ...post, group })),
@@ -91,18 +98,13 @@ export class PipelineManager {
 
     try {
       await this._postsService.createPost(orgId, draft, createdBy, true);
-      const queueItem = idempotencyKey
-        ? await this._pipelineRepository.publishQueueItem(
-            orgId,
-            pipeline.id,
-            group,
-            idempotencyKey
-          )
-        : await this._pipelineRepository.publishQueueItem(
-            orgId,
-            pipeline.id,
-            group
-          );
+      const queueItem = await this._pipelineRepository.publishQueueItem(
+        orgId,
+        pipeline.id,
+        group,
+        idempotencyKey,
+        inter
+      );
       if (queueItem === false) {
         throw new BadRequestException(
           'Pipeline content no longer matches its configured integrations'

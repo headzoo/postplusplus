@@ -204,9 +204,9 @@ export class QueuePipelineItemAtEndDto {
 }
 
 export class PipelineItemActionDto {
-  @IsIn(['remove', 'delete', 'publish-now'])
+  @IsIn(['remove', 'delete', 'publish-now', 'stop-repeat'])
   @IsDefined()
-  action: 'remove' | 'delete' | 'publish-now';
+  action: 'remove' | 'delete' | 'publish-now' | 'stop-repeat';
 
   @IsBoolean()
   @IsOptional()

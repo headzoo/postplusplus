@@ -18,7 +18,12 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
     const activity = new PipelineActivity(
       { discoverDueSlots } as any,
       { append } as any,
-      { inAppNotificationOnce: jest.fn() } as any
+      { inAppNotificationOnce: jest.fn() } as any,
+      {
+        materializeRecurringItems: jest
+          .fn()
+          .mockResolvedValue({ created: 0, failed: 0 }),
+      } as any
     );
 
     await activity.discoverDuePipelineSlots({
@@ -47,7 +52,12 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
     const activity = new PipelineActivity(
       { discoverDueSlots } as any,
       { append } as any,
-      { inAppNotificationOnce: jest.fn() } as any
+      { inAppNotificationOnce: jest.fn() } as any,
+      {
+        materializeRecurringItems: jest
+          .fn()
+          .mockResolvedValue({ created: 0, failed: 0 }),
+      } as any
     );
 
     await expect(
@@ -60,6 +70,72 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
       expect.objectContaining({
         scheduleKey: 'post-workflows',
         level: 'ERROR',
+      })
+    );
+  });
+
+  it('creates recurring repeats once per tick before discovering slots', async () => {
+    const order: string[] = [];
+    const discoverDueSlots = jest.fn(async () => {
+      order.push('discover');
+      return { candidates: [], next: undefined };
+    });
+    const materializeRecurringItems = jest.fn(async () => {
+      order.push('repeats');
+      return { created: 2, failed: 0 };
+    });
+    const append = jest.fn().mockResolvedValue(undefined);
+    const activity = new PipelineActivity(
+      { discoverDueSlots } as any,
+      { append } as any,
+      { inAppNotificationOnce: jest.fn() } as any,
+      { materializeRecurringItems } as any
+    );
+
+    await activity.discoverDuePipelineSlots({
+      nowUtc: '2026-08-22T00:00:00.000Z',
+      maximumCandidates: 100,
+    });
+    await activity.discoverDuePipelineSlots({
+      nowUtc: '2026-08-22T00:00:00.000Z',
+      maximumCandidates: 100,
+      after: { scheduledFor: '2026-08-22T00:00:00.000Z', pipelineId: 'p1' },
+    });
+
+    expect(order).toEqual(['repeats', 'discover', 'discover']);
+    expect(append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('2 recurring pipeline repeat'),
+      })
+    );
+  });
+
+  it('still discovers slots when creating recurring repeats fails', async () => {
+    const discoverDueSlots = jest
+      .fn()
+      .mockResolvedValue({ candidates: [], next: undefined });
+    const append = jest.fn().mockResolvedValue(undefined);
+    const activity = new PipelineActivity(
+      { discoverDueSlots } as any,
+      { append } as any,
+      { inAppNotificationOnce: jest.fn() } as any,
+      {
+        materializeRecurringItems: jest
+          .fn()
+          .mockRejectedValue(new Error('sweep failed')),
+      } as any
+    );
+
+    await expect(
+      activity.discoverDuePipelineSlots({
+        nowUtc: '2026-08-22T00:00:00.000Z',
+        maximumCandidates: 100,
+      })
+    ).resolves.toEqual({ candidates: [], next: undefined });
+    expect(append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'ERROR',
+        message: 'Failed to create recurring pipeline repeats',
       })
     );
   });

@@ -20,7 +20,8 @@ interface ExistingData {
     | 'PUBLISHING'
     | 'FAILED'
     | 'PUBLISHED'
-    | 'REMOVED';
+    | 'REMOVED'
+    | 'RECURRING';
   // The opened card is a later occurrence of a series whose first post already
   // went out. Saves update those later occurrences and leave the published one.
   editingFutureRecurrence?: boolean;

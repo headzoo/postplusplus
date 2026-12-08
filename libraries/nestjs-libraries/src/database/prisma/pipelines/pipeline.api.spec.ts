@@ -882,7 +882,7 @@ describe('Pipeline API boundaries', () => {
       expect.objectContaining({
         where: {
           pipelineId: 'pipeline',
-          status: { in: ['QUEUED', 'PUBLISHED', 'REMOVED'] },
+          status: { in: ['QUEUED', 'PUBLISHED', 'REMOVED', 'RECURRING'] },
           posts: { some: { deletedAt: null } },
         },
       })
@@ -2663,7 +2663,298 @@ describe('Pipeline API boundaries', () => {
     expect(repository.publishQueueItem).toHaveBeenCalledWith(
       'org',
       'pipeline',
-      expect.any(String)
+      expect.any(String),
+      undefined,
+      undefined
+    );
+  });
+
+  it('stores a repeat interval on the queue item and keeps it off the posts', async () => {
+    const repository = {
+      getPipeline: jest.fn().mockResolvedValue({
+        id: 'pipeline',
+        integrations: [{ integrationId: 'twitter' }],
+      }),
+      publishQueueItem: jest.fn().mockResolvedValue({ id: 'queue-item' }),
+      discardUnlinkedDraftPosts: jest.fn(),
+    };
+    const posts = {
+      validatePosts: jest
+        .fn()
+        .mockResolvedValue([
+          { valid: true, errors: true, emptyContent: false, tooLong: false },
+        ]),
+      mapTypeToPost: jest.fn().mockImplementation((body) => body),
+      createPost: jest.fn().mockResolvedValue([]),
+    };
+    const manager = new PipelineManager(repository as any, posts as any);
+    const post = {
+      type: 'draft',
+      posts: [
+        { integration: { id: 'twitter' }, value: [{ content: 'Twitter' }] },
+      ],
+    };
+
+    await manager.enqueue('org', {
+      pipelineId: 'pipeline',
+      post: { ...post, inter: 14 },
+    } as any);
+
+    expect(posts.mapTypeToPost.mock.calls[0][0]).not.toHaveProperty('inter');
+    expect(repository.publishQueueItem).toHaveBeenCalledWith(
+      'org',
+      'pipeline',
+      expect.any(String),
+      undefined,
+      14
+    );
+    await expect(
+      manager.enqueue('org', {
+        pipelineId: 'pipeline',
+        post: { ...post, inter: 0.5 },
+      } as any)
+    ).rejects.toThrow('Pipeline repeat interval');
+  });
+
+  it('gives a due repeat the next slot ahead of queued items', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-08-09T00:00:00.000Z'));
+    const repository = {
+      getPipeline: jest.fn().mockResolvedValue({
+        id: 'pipeline',
+        active: true,
+        timezone: 'UTC',
+        integrations: [{ integration: { id: 'channel' } }],
+        scheduleSlots: [
+          { dayOfWeek: 0, minuteOfDay: 60 },
+          { dayOfWeek: 1, minuteOfDay: 60 },
+        ],
+        queueItems: [
+          { id: 'first', status: 'QUEUED' },
+          {
+            id: 'repeat',
+            status: 'RECURRING',
+            intervalInDays: 7,
+            repeatAt: new Date('2026-08-10T01:00:00.000Z'),
+          },
+          { id: 'second', status: 'QUEUED' },
+        ],
+      }),
+    };
+    const service = new PipelineService(repository as any, {} as any);
+
+    await expect(service.getPipeline('org', 'pipeline')).resolves.toMatchObject(
+      {
+        queueItems: [
+          { id: 'first' },
+          {
+            id: 'repeat',
+            intervalInDays: 7,
+            repeatAt: new Date('2026-08-10T01:00:00.000Z'),
+          },
+          { id: 'second' },
+        ],
+        projections: [
+          {
+            itemId: 'first',
+            projectedFor: new Date('2026-08-09T01:00:00.000Z'),
+          },
+          {
+            itemId: 'repeat',
+            projectedFor: new Date('2026-08-10T01:00:00.000Z'),
+          },
+          {
+            itemId: 'second',
+            projectedFor: new Date('2026-08-16T01:00:00.000Z'),
+          },
+        ],
+      }
+    );
+    jest.useRealTimers();
+  });
+
+  it('creates the next repeat as a waiting draft copy and clears the published head', async () => {
+    const postCreate = jest.fn().mockResolvedValue({ id: 'new-root' });
+    const queueItemCreate = jest.fn().mockResolvedValue({ id: 'new-item' });
+    const queueItemUpdate = jest.fn();
+    const tx = {
+      pipelineQueueItem: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce({
+            id: 'item',
+            pipelineId: 'pipeline',
+            status: 'PUBLISHING',
+            intervalInDays: 7,
+            pipeline: {
+              organizationId: 'org',
+              timezone: 'UTC',
+              active: true,
+              scheduleSlots: [],
+            },
+            posts: [{ state: 'PUBLISHED' }],
+            slotExecutions: [
+              { scheduledFor: new Date('2026-08-10T10:00:00.000Z') },
+            ],
+          })
+          .mockResolvedValueOnce(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        create: queueItemCreate,
+        update: queueItemUpdate,
+        count: jest.fn().mockResolvedValue(0),
+      },
+      post: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'root',
+            parentPostId: null,
+            integrationId: 'channel',
+            content: 'Hello',
+            delay: 0,
+            settings: '{}',
+            image: '[]',
+            intervalInDays: 7,
+            creationMethod: 'API',
+            tags: [],
+          },
+        ]),
+        create: postCreate,
+      },
+    };
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      {
+        model: {
+          pipelineQueueItem: {
+            findMany: jest.fn().mockResolvedValue([{ id: 'item' }]),
+          },
+        },
+      } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      {
+        model: {
+          $transaction: jest.fn(async (callback: any) => callback(tx)),
+        },
+      } as any
+    );
+
+    await expect(repository.materializeRecurringItems()).resolves.toEqual({
+      created: 1,
+      failed: 0,
+    });
+    expect(queueItemCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        pipelineId: 'pipeline',
+        status: 'RECURRING',
+        intervalInDays: 7,
+        repeatAt: new Date('2026-08-17T10:00:00.000Z'),
+      }),
+    });
+    expect(postCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        state: 'DRAFT',
+        intervalInDays: null,
+        pipelineQueueItemId: 'new-item',
+      }),
+    });
+    expect(queueItemUpdate).toHaveBeenCalledWith({
+      where: { id: 'item' },
+      data: { intervalInDays: null },
+    });
+  });
+
+  it('waits to create the next repeat until every channel has published', async () => {
+    const queueItemCreate = jest.fn();
+    const queueItemUpdate = jest.fn();
+    const tx = {
+      pipelineQueueItem: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'item',
+          status: 'PUBLISHING',
+          intervalInDays: 7,
+          posts: [{ state: 'PUBLISHED' }, { state: 'QUEUE' }],
+          slotExecutions: [],
+        }),
+        create: queueItemCreate,
+        update: queueItemUpdate,
+      },
+    };
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      {
+        model: {
+          pipelineQueueItem: {
+            findMany: jest.fn().mockResolvedValue([{ id: 'item' }]),
+          },
+        },
+      } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      {
+        model: {
+          $transaction: jest.fn(async (callback: any) => callback(tx)),
+        },
+      } as any
+    );
+
+    await expect(repository.materializeRecurringItems()).resolves.toEqual({
+      created: 0,
+      failed: 0,
+    });
+    expect(queueItemCreate).not.toHaveBeenCalled();
+    expect(queueItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it('stops a series by removing the waiting repeat or clearing a queued head', async () => {
+    const postUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const queueItemUpdate = jest.fn(async ({ data }) => data);
+    const findFirst = jest
+      .fn()
+      .mockResolvedValueOnce({ id: 'waiting', status: 'RECURRING' })
+      .mockResolvedValueOnce({ id: 'queued', status: 'QUEUED' })
+      .mockResolvedValueOnce(null);
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      {
+        model: {
+          $transaction: jest.fn(async (callback: any) =>
+            callback({
+              pipelineQueueItem: { findFirst, update: queueItemUpdate },
+              post: { updateMany: postUpdateMany },
+            })
+          ),
+        },
+      } as any
+    );
+
+    await expect(
+      repository.stopRepeating('org', 'waiting')
+    ).resolves.toMatchObject({ status: 'REMOVED' });
+    expect(postUpdateMany).toHaveBeenCalledTimes(1);
+    await expect(repository.stopRepeating('org', 'queued')).resolves.toEqual({
+      intervalInDays: null,
+      repeatAt: null,
+    });
+    expect(postUpdateMany).toHaveBeenCalledTimes(1);
+    await expect(
+      repository.stopRepeating('org', 'missing')
+    ).resolves.toBeNull();
+
+    const service = new PipelineService(
+      { stopRepeating: jest.fn().mockResolvedValue(null) } as any,
+      {} as any
+    );
+    await expect(service.stopRepeating('org', 'missing')).rejects.toThrow(
+      'Recurring Pipeline item not found'
     );
   });
 

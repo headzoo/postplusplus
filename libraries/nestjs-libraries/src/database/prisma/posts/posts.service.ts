@@ -1417,6 +1417,7 @@ export class PostsService {
   ): Promise<any[]> {
     const postList = [];
     let publishedPipelineItemIdToDetach: string | undefined;
+    const editedPipelineItems = new Map<string, string>();
     const detachRecurrenceIds = body.futureRecurrence
       ? await this.prepareFutureRecurrence(orgId, body)
       : [];
@@ -1434,9 +1435,30 @@ export class PostsService {
         );
       }
       const pipelineQueueItemId =
-        pipelineQueueItem?.status === 'QUEUED' && !pipelineQueueItem.deletedAt
+        (pipelineQueueItem?.status === 'QUEUED' ||
+          pipelineQueueItem?.status === 'RECURRING') &&
+        !pipelineQueueItem.deletedAt
           ? pipelineQueueItem.id
           : undefined;
+      if (pipelineQueueItemId) {
+        if (
+          pipelineQueueItem.status === 'RECURRING' &&
+          (body.type === 'schedule' || body.type === 'now')
+        ) {
+          throw new BadRequestException(
+            'A waiting Pipeline repeat cannot be scheduled manually'
+          );
+        }
+        if (
+          body.inter !== undefined &&
+          (!Number.isInteger(body.inter) || body.inter < 0)
+        ) {
+          throw new BadRequestException(
+            'Pipeline repeat interval must be a whole number of days'
+          );
+        }
+        editedPipelineItems.set(pipelineQueueItemId, pipelineQueueItem.status);
+      }
       if (
         body.republish &&
         (body.type === 'schedule' || body.type === 'now') &&
@@ -1546,7 +1568,11 @@ export class PostsService {
         post,
         body.tags,
         creationMethod,
-        body.inter,
+        pipelineQueueItem &&
+          !pipelineQueueItem.deletedAt &&
+          !publishedPipelineItemIdToDetach
+          ? undefined
+          : body.inter,
         keepGroup || !!body.futureRecurrence || !!pipelineQueueItemId,
         pipelineQueueItemId
       );
@@ -1594,6 +1620,20 @@ export class PostsService {
 
     if (detachRecurrenceIds.length) {
       await this.detachPublishedSeries(orgId, detachRecurrenceIds);
+    }
+
+    if (body.inter !== undefined) {
+      for (const [itemId, status] of editedPipelineItems) {
+        if (body.inter) {
+          await this._pipelineRepository.setQueueItemInterval(
+            orgId,
+            itemId,
+            +body.inter
+          );
+        } else if (status === 'QUEUED') {
+          await this._pipelineRepository.stopRepeating(orgId, itemId);
+        }
+      }
     }
 
     return postList;

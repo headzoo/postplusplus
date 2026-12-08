@@ -48,13 +48,21 @@ export interface PipelineDetail extends PipelineSummary {
 export interface PipelineQueueItem {
   id: string;
   group: string;
-  status: 'QUEUED' | 'PUBLISHING' | 'FAILED' | 'PUBLISHED' | 'REMOVED';
+  status:
+    | 'QUEUED'
+    | 'PUBLISHING'
+    | 'FAILED'
+    | 'PUBLISHED'
+    | 'REMOVED'
+    | 'RECURRING';
   position: number;
   claimedAt?: string | Date | null;
   publishedAt?: string | Date | null;
   failedAt?: string | Date | null;
   createdAt?: string | Date;
   error?: string | null;
+  intervalInDays?: number | null;
+  repeatAt?: string | null;
   posts: Array<{
     id: string;
     parentPostId?: string | null;

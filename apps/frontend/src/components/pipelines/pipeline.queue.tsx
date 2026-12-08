@@ -23,6 +23,8 @@ import { useMediaDirectory } from '@gitroom/react/helpers/use.media.directory';
 import { VideoOrImage } from '@gitroom/react/helpers/video.or.image';
 import SafeImage from '@gitroom/react/helpers/safe.image';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
+import { getRepeatList } from '@gitroom/frontend/components/launches/repeat.component';
+import { RepeatIcon } from '@gitroom/frontend/components/ui/icons';
 import {
   PipelineDetail,
   PipelineQueueItem,
@@ -359,6 +361,16 @@ const QueueItem: FC<{
               >
                 {item.status}
               </span>
+              {!!item.intervalInDays && (
+                <span
+                  className="opacity-70"
+                  data-tooltip-id="tooltip"
+                  data-tooltip-content="Recurring post"
+                  aria-label="Recurring post"
+                >
+                  <RepeatIcon size={14} />
+                </span>
+              )}
               {projectedFor && (
                 <span className="text-[12px] opacity-70">
                   Pipeline time: {formatPipelineSlot(projectedFor, timezone)}
@@ -421,6 +433,71 @@ const QueueItem: FC<{
               ))}
             </select>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const RecurringItem: FC<{
+  item: PipelineQueueItem;
+  projectedFor?: string;
+  timezone: string;
+  pending: boolean;
+  onEdit: (item: PipelineQueueItem) => void;
+  onStop: (item: PipelineQueueItem) => void;
+}> = ({ item, projectedFor, timezone, pending, onEdit, onStop }) => {
+  const t = useT();
+  const interval =
+    getRepeatList(t).find((option) => option.value === item.intervalInDays)
+      ?.label || `${item.intervalInDays} ${t('days', 'Days')}`;
+  const nextRepeat =
+    item.status === 'RECURRING'
+      ? formatPipelineSlot(projectedFor || item.repeatAt || undefined, timezone)
+      : item.status === 'QUEUED'
+      ? projectedFor
+        ? `${t('pipeline_repeat_in_queue', 'In queue')} · ${formatPipelineSlot(
+            projectedFor,
+            timezone
+          )}`
+        : t('pipeline_repeat_in_queue', 'In queue')
+      : item.status === 'PUBLISHING'
+      ? t('pipeline_repeat_publishing', 'Publishing now')
+      : t('pipeline_repeat_scheduling', 'Scheduling the next repeat');
+  const canEdit = item.status === 'RECURRING' || item.status === 'QUEUED';
+
+  return (
+    <div className="h-full rounded-[8px] border border-newBorder bg-newBgColorInner flex flex-col">
+      <div className="relative flex-1 overflow-hidden rounded-t-[8px]">
+        <QueuePostPreview item={item} />
+      </div>
+      <div className="p-[12px] border-t border-newBorder flex flex-col gap-[8px] rounded-b-[8px]">
+        <div className="flex items-center gap-[6px] text-[13px] font-[600]">
+          <RepeatIcon size={14} />
+          <span>
+            {t('pipeline_repeat_every', 'Every')} {interval}
+          </span>
+        </div>
+        <div className="text-[12px] opacity-70">
+          {t('pipeline_next_repeat', 'Next repeat')}: {nextRepeat}
+        </div>
+        <div className="flex gap-[6px] items-center flex-wrap">
+          <button
+            type="button"
+            disabled={pending || !canEdit}
+            onClick={() => onEdit(item)}
+            className="h-[28px] px-[8px] rounded-[6px] border border-newBorder bg-newBgColor text-[12px] disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {t('pipeline_repeat_edit_content', 'Edit content')}
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => onStop(item)}
+            className="h-[28px] px-[8px] rounded-[6px] border border-newBorder bg-newBgColor text-[12px] text-red-500 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {t('pipeline_repeat_stop', 'Stop repeating')}
+          </button>
         </div>
       </div>
     </div>
@@ -490,6 +567,7 @@ export const PipelineQueue: FC<{
   const publishedItems = sortPipelineItemsByStatusDateDescending(
     items.filter((item) => item.status === 'PUBLISHED')
   );
+  const recurringItems = items.filter((item) => !!item.intervalInDays);
   const destinations = pipelines.filter(
     (candidate) =>
       candidate.id !== pipeline.id &&
@@ -649,7 +727,10 @@ export const PipelineQueue: FC<{
           : 'This will remove the item from the Pipeline but keep its channel posts as drafts.';
       const approved = await decision.open({
         title: `${actionText} this Pipeline item?`,
-        description,
+        description:
+          item.intervalInDays && type !== 'publish-now'
+            ? `${description} This also stops it repeating.`
+            : description,
         approveLabel: 'Confirm',
         cancelLabel: 'Cancel',
       });
@@ -743,6 +824,37 @@ export const PipelineQueue: FC<{
     },
     [decision, fetch, pipeline.timezone, refresh, toaster]
   );
+  const stopRepeating = useCallback(
+    async (item: PipelineQueueItem) => {
+      const approved = await decision.open({
+        title: 'Stop repeating this post?',
+        description:
+          item.status === 'RECURRING'
+            ? 'The next repeat will be removed. Posts that already went out stay published.'
+            : 'This post will still publish once, but will not repeat afterwards.',
+        approveLabel: 'Confirm',
+        cancelLabel: 'Cancel',
+      });
+      if (!approved) return;
+      setPending(true);
+      try {
+        const response = await fetch(`/pipelines/items/${item.id}/action`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'stop-repeat' }),
+        });
+        if (!response.ok) {
+          throw new Error(await parseApiError(response));
+        }
+        await refresh();
+        toaster.show('Stopped repeating.', 'success');
+      } catch (error: any) {
+        toaster.show(error?.message || 'Unable to stop repeating.', 'warning');
+      } finally {
+        setPending(false);
+      }
+    },
+    [decision, fetch, refresh, toaster]
+  );
   const copyTo = useCallback(
     (item: PipelineQueueItem) => {
       modal.openModal({
@@ -811,9 +923,12 @@ export const PipelineQueue: FC<{
         .filter((post) => !post.parentPostId)
         .map((root) => ({
           integration: root.integration.id,
-          posts: item.posts.filter(
-            (post) => post.integration.id === root.integration.id
-          ),
+          posts: item.posts
+            .filter((post) => post.integration.id === root.integration.id)
+            .map((post) => ({
+              ...post,
+              intervalInDays: item.intervalInDays,
+            })),
           settings: root.settings || {},
         }));
       const publishDate = channels[0]?.posts?.[0]?.publishDate;
@@ -893,6 +1008,26 @@ export const PipelineQueue: FC<{
           }
         >
           {renderItems(queue)}
+        </PipelineItemsBox>
+
+        <PipelineItemsBox
+          title={t('pipeline_recurring', 'Recurring')}
+          empty={!recurringItems.length}
+          emptyText={t('pipeline_no_recurring', 'No recurring posts.')}
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-[12px]">
+            {recurringItems.map((item) => (
+              <RecurringItem
+                key={item.id}
+                item={item}
+                projectedFor={projections.get(item.id)}
+                timezone={pipeline.timezone}
+                pending={pending}
+                onEdit={edit}
+                onStop={stopRepeating}
+              />
+            ))}
+          </div>
         </PipelineItemsBox>
 
         {!!publishingItems.length && (

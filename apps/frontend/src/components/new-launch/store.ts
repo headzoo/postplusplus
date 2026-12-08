@@ -167,6 +167,7 @@ const initialState = {
   showSettings: false,
   publishingMode: 'manual' as PublishingMode,
   pipelineId: undefined as string | undefined,
+  repeater: undefined as number | undefined,
   postReference: null as PostReferenceState | null,
   integrations: [] as Integrations[],
   selectedIntegrations: [] as SelectedIntegrations[],

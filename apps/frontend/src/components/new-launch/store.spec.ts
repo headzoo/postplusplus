@@ -62,6 +62,16 @@ describe('useLaunchStore post reference', () => {
     expect(useLaunchStore.getState().postReference).toBeNull();
   });
 
+  it('clears the repeat interval on reset and resetForNextPost', () => {
+    useLaunchStore.getState().setRepeater(14);
+    useLaunchStore.getState().resetForNextPost();
+    expect(useLaunchStore.getState().repeater).toBeUndefined();
+
+    useLaunchStore.getState().setRepeater(7);
+    useLaunchStore.getState().reset();
+    expect(useLaunchStore.getState().repeater).toBeUndefined();
+  });
+
   it('blocks provider-mismatched channel selection while a quote reference exists', () => {
     useLaunchStore.getState().setPostReference(quoteReference);
     useLaunchStore.getState().addOrRemoveSelectedIntegration(xIntegration, {});

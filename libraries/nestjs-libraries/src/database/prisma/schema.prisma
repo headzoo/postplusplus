@@ -1110,6 +1110,8 @@ model PipelineQueueItem {
   failedAt       DateTime?
   deletedAt      DateTime?
   error          String?
+  intervalInDays Int?
+  repeatAt       DateTime?
   createdAt      DateTime                @default(now())
   updatedAt      DateTime                @updatedAt
   pipeline       Pipeline                @relation(fields: [pipelineId], references: [id])
@@ -1121,6 +1123,8 @@ model PipelineQueueItem {
   @@index([claimedAt])
   @@index([failedAt])
   @@index([deletedAt])
+  @@index([status, repeatAt])
+  @@index([intervalInDays, status])
 }
 
 model PipelineSlotExecution {
@@ -1488,6 +1492,7 @@ enum PipelineQueueItemStatus {
   PUBLISHED
   FAILED
   REMOVED
+  RECURRING
 }
 
 enum PipelineSlotExecutionStatus {

@@ -51,7 +51,18 @@ export class PipelineExecutionRepository {
         _count: {
           select: {
             queueItems: {
-              where: { status: 'QUEUED', deletedAt: null },
+              where: {
+                deletedAt: null,
+                OR: [
+                  { status: 'QUEUED' },
+                  {
+                    status: 'RECURRING',
+                    repeatAt: {
+                      lte: new Date(now.getTime() + PIPELINE_SLOT_ARM_AHEAD_MS),
+                    },
+                  },
+                ],
+              },
             },
           },
         },
@@ -280,13 +291,15 @@ export class PipelineExecutionRepository {
         };
       }
 
-      const item = await tx.pipelineQueueItem.findFirst({
+      const dueRepeat = await tx.pipelineQueueItem.findFirst({
         where: {
           pipelineId: pipeline.id,
-          status: 'QUEUED',
+          status: 'RECURRING',
+          repeatAt: { lte: scheduledFor },
           deletedAt: null,
+          posts: { some: { deletedAt: null } },
         },
-        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        orderBy: [{ repeatAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         include: {
           posts: {
             where: { deletedAt: null },
@@ -294,6 +307,22 @@ export class PipelineExecutionRepository {
           },
         },
       });
+      const item =
+        dueRepeat ||
+        (await tx.pipelineQueueItem.findFirst({
+          where: {
+            pipelineId: pipeline.id,
+            status: 'QUEUED',
+            deletedAt: null,
+          },
+          orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+          include: {
+            posts: {
+              where: { deletedAt: null },
+              include: { integration: true },
+            },
+          },
+        }));
       if (!item) {
         return this.createSkipped(tx, request, scheduledFor, 'EMPTY');
       }
@@ -354,8 +383,18 @@ export class PipelineExecutionRepository {
         },
       });
       const claimed = await tx.pipelineQueueItem.updateMany({
-        where: { id: item.id, status: 'QUEUED', deletedAt: null },
-        data: { status: 'PUBLISHING', claimedAt: now, error: null },
+        where: { id: item.id, status: item.status, deletedAt: null },
+        data: {
+          status: 'PUBLISHING',
+          claimedAt: now,
+          error: null,
+          repeatAt: null,
+          intervalInDays:
+            item.intervalInDays ||
+            item.posts.find((post: any) => post.intervalInDays)
+              ?.intervalInDays ||
+            null,
+        },
       });
       const queued = await tx.post.updateMany({
         where: {
@@ -363,7 +402,12 @@ export class PipelineExecutionRepository {
           state: 'DRAFT',
           deletedAt: null,
         },
-        data: { state: 'QUEUE', publishDate: scheduledFor, error: null },
+        data: {
+          state: 'QUEUE',
+          publishDate: scheduledFor,
+          error: null,
+          intervalInDays: null,
+        },
       });
       if (claimed.count !== 1 || queued.count !== item.posts.length) {
         throw new Error(

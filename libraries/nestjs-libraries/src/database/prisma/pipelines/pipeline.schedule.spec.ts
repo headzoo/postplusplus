@@ -1,5 +1,6 @@
 import {
   getNextPipelineSlot,
+  getPipelineRepeatDate,
   getPipelineScheduleOccurrencesInRange,
   getUpcomingPipelineSlots,
   PIPELINE_SCHEDULER_GRACE_WINDOW_MS,
@@ -157,6 +158,19 @@ describe('pipeline schedule calculator', () => {
 
   it('defines the scheduler grace window as two minutes', () => {
     expect(PIPELINE_SCHEDULER_GRACE_WINDOW_MS).toBe(2 * 60 * 1000);
+  });
+
+  it('keeps the local slot time when a repeat crosses a DST change', () => {
+    expect(
+      getPipelineRepeatDate(
+        new Date('2026-03-02T14:00:00.000Z'),
+        7,
+        'America/New_York'
+      )
+    ).toEqual(new Date('2026-03-09T13:00:00.000Z'));
+    expect(
+      getPipelineRepeatDate(new Date('2026-08-10T10:00:00.000Z'), 14, 'UTC')
+    ).toEqual(new Date('2026-08-24T10:00:00.000Z'));
   });
 
   it('arms the next slot up to a day before it is due', () => {

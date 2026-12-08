@@ -257,3 +257,22 @@ export const getNextPipelineSlot = (
   from: Date
 ): Date | undefined =>
   getUpcomingPipelineSlots(slots, timezoneName, from, 1)[0];
+
+export const getPipelineRepeatDate = (
+  anchor: Date,
+  intervalInDays: number,
+  timezoneName: string
+): Date => {
+  const localAnchor = dayjs(anchor)
+    .tz(timezoneName)
+    .format('YYYY-MM-DDTHH:mm:ss.SSS');
+  return dayjs
+    .tz(
+      dayjs
+        .utc(localAnchor)
+        .add(intervalInDays, 'day')
+        .format('YYYY-MM-DDTHH:mm:ss.SSS'),
+      timezoneName
+    )
+    .toDate();
+};

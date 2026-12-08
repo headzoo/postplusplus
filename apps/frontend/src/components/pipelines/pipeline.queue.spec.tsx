@@ -3,7 +3,13 @@
  */
 
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { PipelineQueue } from './pipeline.queue';
 import {
   PipelineDetail,
@@ -23,13 +29,27 @@ jest.mock('@gitroom/frontend/components/launches/helpers/dnd.provider', () => ({
   DNDProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
+const mockFetch = jest.fn();
+const mockDecisionOpen = jest.fn();
+
 jest.mock('@gitroom/helpers/utils/custom.fetch', () => ({
-  useFetch: () => jest.fn(),
+  useFetch: () => mockFetch,
 }));
 
 jest.mock('@gitroom/frontend/components/layout/new-modal', () => ({
   useModals: () => ({ openModal: jest.fn() }),
-  useDecisionModal: () => ({ open: jest.fn() }),
+  useDecisionModal: () => ({ open: mockDecisionOpen }),
+}));
+
+jest.mock('@gitroom/frontend/components/launches/repeat.component', () => ({
+  getRepeatList: () => [
+    { value: 7, label: 'Week' },
+    { value: 14, label: 'Two Weeks' },
+  ],
+}));
+
+jest.mock('@gitroom/frontend/components/ui/icons', () => ({
+  RepeatIcon: () => null,
 }));
 
 jest.mock('@gitroom/react/toaster/toaster', () => ({
@@ -191,5 +211,87 @@ describe('PipelineQueue status panels', () => {
     expect(failedText.indexOf('failed-new content')).toBeLessThan(
       failedText.indexOf('failed-old content')
     );
+  });
+
+  it('lists waiting repeats and queued recurring posts in the Recurring section', () => {
+    render(
+      <PipelineQueue
+        pipeline={{
+          ...pipeline,
+          queueItems: [
+            { ...queueItem('queued-repeat', 'QUEUED', 1), intervalInDays: 7 },
+            {
+              ...queueItem('waiting-repeat', 'RECURRING', 0),
+              intervalInDays: 14,
+              repeatAt: '2026-10-20T09:00:00.000Z',
+            },
+            queueItem('plain', 'QUEUED', 2),
+          ],
+        }}
+        pipelines={[pipeline]}
+        mutate={jest.fn()}
+      />
+    );
+
+    const queue = screen.getByRole('region', { name: 'Queue' });
+    const recurring = screen.getByRole('region', { name: 'Recurring' });
+
+    expect(within(queue).getByText('queued-repeat content')).toBeTruthy();
+    expect(within(queue).queryByText('waiting-repeat content')).toBeNull();
+    expect(within(recurring).getByText('queued-repeat content')).toBeTruthy();
+    expect(within(recurring).getByText('waiting-repeat content')).toBeTruthy();
+    expect(within(recurring).queryByText('plain content')).toBeNull();
+    expect(within(recurring).getByText('Every Two Weeks')).toBeTruthy();
+    expect(within(recurring).getByText('Next repeat: In queue')).toBeTruthy();
+    expect(
+      within(recurring).getByText(/Next repeat: Tue, Oct 20 2026/)
+    ).toBeTruthy();
+  });
+
+  it('shows an empty Recurring section and stops a series on request', async () => {
+    const { unmount } = render(
+      <PipelineQueue
+        pipeline={pipeline}
+        pipelines={[pipeline]}
+        mutate={jest.fn()}
+      />
+    );
+    expect(
+      within(screen.getByRole('region', { name: 'Recurring' })).getByText(
+        'No recurring posts.'
+      )
+    ).toBeTruthy();
+    unmount();
+
+    mockDecisionOpen.mockResolvedValue(true);
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+    render(
+      <PipelineQueue
+        pipeline={{
+          ...pipeline,
+          queueItems: [
+            {
+              ...queueItem('waiting-repeat', 'RECURRING', 0),
+              intervalInDays: 7,
+              repeatAt: '2026-10-20T09:00:00.000Z',
+            },
+          ],
+        }}
+        pipelines={[pipeline]}
+        mutate={jest.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop repeating' }));
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/pipelines/items/waiting-repeat/action',
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'stop-repeat' }),
+        }
+      );
+    });
   });
 });

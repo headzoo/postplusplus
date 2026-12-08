@@ -229,7 +229,22 @@ export class PipelineService {
           pipeline.queueItems.length
         )
       : [];
-    let slotIndex = 0;
+    const waiting = pipeline.queueItems
+      .filter((item) => item.status === 'RECURRING' && item.repeatAt)
+      .sort((first, second) => +first.repeatAt - +second.repeatAt);
+    const queued = pipeline.queueItems.filter(
+      (item) => item.status === 'QUEUED'
+    );
+    const projectedFor = new Map<string, Date>();
+    for (const slot of slots) {
+      const dueIndex = waiting.findIndex(
+        (item) => !projectedFor.has(item.id) && +item.repeatAt <= +slot
+      );
+      const next = dueIndex >= 0 ? waiting[dueIndex] : queued.shift();
+      if (next) {
+        projectedFor.set(next.id, slot);
+      }
+    }
     return {
       id: pipeline.id,
       name: pipeline.name,
@@ -258,12 +273,14 @@ export class PipelineService {
         failedAt: item.failedAt,
         createdAt: item.createdAt,
         error: item.error,
+        intervalInDays: item.intervalInDays,
+        repeatAt: item.repeatAt,
         posts: (item.posts || []).map((post) => this.toComposerPost(post)),
       })),
       nextSlot: slots[0],
       projections: pipeline.queueItems.map((item) => ({
         itemId: item.id,
-        projectedFor: item.status === 'QUEUED' ? slots[slotIndex++] : undefined,
+        projectedFor: projectedFor.get(item.id),
       })),
     };
   }
@@ -569,6 +586,12 @@ export class PipelineService {
   async deleteItem(orgId: string, itemId: string) {
     const item = await this._pipelineRepository.deleteItem(orgId, itemId);
     if (!item) throw new NotFoundException('Queued Pipeline item not found');
+    return item;
+  }
+
+  async stopRepeating(orgId: string, itemId: string) {
+    const item = await this._pipelineRepository.stopRepeating(orgId, itemId);
+    if (!item) throw new NotFoundException('Recurring Pipeline item not found');
     return item;
   }
 
