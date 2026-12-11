@@ -17,7 +17,10 @@ jest.mock('@gitroom/nestjs-libraries/integrations/integration.manager', () => ({
 }));
 
 import { PipelineManager } from './pipeline.manager';
-import { PipelineRepository } from './pipeline.repository';
+import {
+  PipelineRepository,
+  pipelineQueueItemCoversIntegrations,
+} from './pipeline.repository';
 import { PipelineService } from './pipeline.service';
 import {
   CreatePipelineDto,
@@ -425,6 +428,131 @@ describe('Pipeline API boundaries', () => {
     expect(queueItem.status).toBe('QUEUED');
   });
 
+  it('stores skipped channels on the queue item and still rejects a missing one', async () => {
+    const queueItemCreate = jest
+      .fn()
+      .mockResolvedValue({ id: 'item', status: 'CREATING' });
+    const drafts = [
+      { id: 'root', parentPostId: null, integrationId: 'channel' },
+    ];
+    const transaction = {
+      model: {
+        $transaction: jest.fn(async (callback: any) =>
+          callback({
+            pipeline: {
+              findFirst: jest.fn().mockResolvedValue({
+                id: 'pipeline',
+                integrations: [
+                  { integrationId: 'channel' },
+                  { integrationId: 'media-only' },
+                ],
+              }),
+            },
+            pipelineQueueItem: {
+              findFirst: jest.fn().mockResolvedValue(null),
+              create: queueItemCreate,
+              update: jest.fn().mockResolvedValue({ id: 'item' }),
+            },
+            post: {
+              findMany: jest.fn().mockResolvedValue(drafts),
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          })
+        ),
+      },
+    };
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      transaction as any
+    );
+
+    await expect(
+      repository.publishQueueItem('org', 'pipeline', 'group')
+    ).resolves.toBe(false);
+    expect(queueItemCreate).not.toHaveBeenCalled();
+    await expect(
+      repository.publishQueueItem(
+        'org',
+        'pipeline',
+        'group',
+        undefined,
+        undefined,
+        ['media-only']
+      )
+    ).resolves.toMatchObject({ id: 'item' });
+    expect(queueItemCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        pipelineId: 'pipeline',
+        skippedIntegrations: { create: [{ integrationId: 'media-only' }] },
+      }),
+    });
+  });
+
+  it('moves an item with a skipped channel into a Pipeline with the same channels', async () => {
+    const queueItemUpdate = jest.fn().mockResolvedValue({ id: 'item' });
+    const item = (skippedIntegrations: { integrationId: string }[]) => ({
+      id: 'item',
+      pipelineId: 'source',
+      status: 'QUEUED',
+      posts: [{ integrationId: 'channel-x' }],
+      skippedIntegrations,
+    });
+    const queueItemFindFirst = jest.fn();
+    const transaction = {
+      model: {
+        $transaction: jest.fn(async (callback: any) =>
+          callback({
+            pipelineQueueItem: {
+              findFirst: queueItemFindFirst,
+              findMany: jest.fn().mockResolvedValue([]),
+              update: queueItemUpdate,
+            },
+            pipeline: {
+              findFirst: jest.fn().mockResolvedValue({
+                id: 'destination',
+                integrations: [
+                  { integrationId: 'channel-x' },
+                  { integrationId: 'channel-y' },
+                ],
+              }),
+            },
+          })
+        ),
+      },
+    };
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      transaction as any
+    );
+
+    queueItemFindFirst.mockResolvedValueOnce(item([]));
+    await expect(
+      repository.moveItem('org', 'item', 'destination')
+    ).resolves.toBe(false);
+    expect(queueItemUpdate).not.toHaveBeenCalled();
+
+    queueItemFindFirst
+      .mockResolvedValueOnce(item([{ integrationId: 'channel-y' }]))
+      .mockResolvedValue(null);
+    await expect(
+      repository.moveItem('org', 'item', 'destination')
+    ).resolves.toEqual({ id: 'item' });
+    expect(queueItemUpdate).toHaveBeenCalledWith({
+      where: { id: 'item' },
+      data: expect.objectContaining({ pipelineId: 'destination' }),
+    });
+  });
+
   it('rejects integration removals when queued content exists', async () => {
     const repository = {
       getOwnedIntegrations: jest.fn().mockResolvedValue([{ id: 'channel' }]),
@@ -482,6 +610,60 @@ describe('Pipeline API boundaries', () => {
       })
     ).resolves.toBe(false);
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it('clears skipped channels when their channel is removed from the Pipeline', async () => {
+    const skippedDeleteMany = jest.fn().mockResolvedValue({ count: 1 });
+    const transaction = {
+      model: {
+        $transaction: jest.fn(async (callback: any) =>
+          callback({
+            pipeline: {
+              findFirst: jest.fn().mockResolvedValue({
+                id: 'pipeline',
+                integrations: [
+                  { integrationId: 'channel' },
+                  { integrationId: 'media-only' },
+                ],
+              }),
+              update: jest.fn().mockResolvedValue({ id: 'pipeline' }),
+            },
+            pipelineQueueItem: {
+              findFirst: jest.fn().mockResolvedValue(null),
+            },
+            pipelinePlug: {
+              deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+            pipelineQueueItemSkippedIntegration: {
+              deleteMany: skippedDeleteMany,
+            },
+          })
+        ),
+      },
+    };
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      transaction as any
+    );
+
+    await expect(
+      repository.updatePipeline('org', 'pipeline', {
+        name: 'Pipeline',
+        timezone: 'UTC',
+        integrations: [{ id: 'channel' }],
+      })
+    ).resolves.toEqual({ pipeline: { id: 'pipeline' }, startedPosts: [] });
+    expect(skippedDeleteMany).toHaveBeenCalledWith({
+      where: {
+        pipelineQueueItem: { pipelineId: 'pipeline' },
+        integrationId: { in: ['media-only'] },
+      },
+    });
   });
 
   it('back-ports queued drafts when a channel is added', async () => {
@@ -2349,6 +2531,9 @@ describe('Pipeline API boundaries', () => {
               findMany: postFindMany,
               create: postCreate,
             },
+            pipelineQueueItemSkippedIntegration: {
+              findMany: jest.fn().mockResolvedValue([]),
+            },
             tagsPosts: {
               createMany: tagsPostsCreateMany,
             },
@@ -2456,6 +2641,9 @@ describe('Pipeline API boundaries', () => {
             post: {
               findMany: postFindMany,
               create: postCreate,
+            },
+            pipelineQueueItemSkippedIntegration: {
+              findMany: jest.fn().mockResolvedValue([]),
             },
             tagsPosts: {
               createMany: tagsPostsCreateMany,
@@ -2665,7 +2853,8 @@ describe('Pipeline API boundaries', () => {
       'pipeline',
       expect.any(String),
       undefined,
-      undefined
+      undefined,
+      []
     );
   });
 
@@ -2706,7 +2895,8 @@ describe('Pipeline API boundaries', () => {
       'pipeline',
       expect.any(String),
       undefined,
-      14
+      14,
+      []
     );
     await expect(
       manager.enqueue('org', {
@@ -2714,6 +2904,253 @@ describe('Pipeline API boundaries', () => {
         post: { ...post, inter: 0.5 },
       } as any)
     ).rejects.toThrow('Pipeline repeat interval');
+  });
+
+  it('queues content for the remaining channels when the others are skipped', async () => {
+    const repository = {
+      getPipeline: jest.fn().mockResolvedValue({
+        id: 'pipeline',
+        integrations: [
+          { integrationId: 'linkedin' },
+          { integrationId: 'media-only' },
+        ],
+      }),
+      publishQueueItem: jest.fn().mockResolvedValue({ id: 'queue-item' }),
+      discardUnlinkedDraftPosts: jest.fn(),
+    };
+    const posts = {
+      validatePosts: jest
+        .fn()
+        .mockResolvedValue([
+          { valid: true, errors: true, emptyContent: false, tooLong: false },
+        ]),
+      mapTypeToPost: jest.fn().mockImplementation((body) => body),
+      createPost: jest.fn().mockResolvedValue([]),
+    };
+    const manager = new PipelineManager(repository as any, posts as any);
+    const linkedin = {
+      integration: { id: 'linkedin' },
+      value: [{ content: 'LinkedIn' }],
+    };
+
+    await expect(
+      manager.enqueue('org', {
+        pipelineId: 'pipeline',
+        post: { type: 'draft', posts: [linkedin] },
+        skippedIntegrations: [{ id: 'media-only' }],
+      } as any)
+    ).resolves.toEqual(expect.objectContaining({ id: 'queue-item' }));
+    expect(posts.validatePosts).toHaveBeenCalledWith('org', [linkedin]);
+    expect(repository.publishQueueItem).toHaveBeenCalledWith(
+      'org',
+      'pipeline',
+      expect.any(String),
+      undefined,
+      undefined,
+      ['media-only']
+    );
+  });
+
+  it('rejects skipped channels that do not complete the Pipeline integrations', async () => {
+    const repository = {
+      getPipeline: jest.fn().mockResolvedValue({
+        id: 'pipeline',
+        integrations: [
+          { integrationId: 'linkedin' },
+          { integrationId: 'media-only' },
+        ],
+      }),
+      publishQueueItem: jest.fn(),
+      discardUnlinkedDraftPosts: jest.fn(),
+    };
+    const posts = {
+      validatePosts: jest.fn(),
+      mapTypeToPost: jest.fn(),
+      createPost: jest.fn(),
+    };
+    const manager = new PipelineManager(repository as any, posts as any);
+    const post = (id: string) => ({
+      integration: { id },
+      value: [{ content: id }],
+    });
+    const enqueue = (ids: string[], skippedIntegrations?: unknown) =>
+      manager.enqueue('org', {
+        pipelineId: 'pipeline',
+        post: { type: 'draft', posts: ids.map(post) },
+        ...(skippedIntegrations ? { skippedIntegrations } : {}),
+      } as any);
+
+    await expect(enqueue(['linkedin'])).rejects.toThrow(
+      'exactly the Pipeline integrations'
+    );
+    await expect(enqueue(['linkedin'], [{ id: 'other' }])).rejects.toThrow(
+      'exactly the Pipeline integrations'
+    );
+    await expect(
+      enqueue(['linkedin', 'media-only'], [{ id: 'media-only' }])
+    ).rejects.toThrow('exactly the Pipeline integrations');
+    await expect(
+      enqueue([], [{ id: 'linkedin' }, { id: 'media-only' }])
+    ).rejects.toThrow('at least one Pipeline integration');
+    await expect(enqueue(['linkedin'], [{ id: 5 }])).rejects.toThrow(
+      'must be a list of integrations'
+    );
+    expect(posts.validatePosts).not.toHaveBeenCalled();
+    expect(repository.publishQueueItem).not.toHaveBeenCalled();
+  });
+
+  it('treats skipped channels as covered without accepting missing or foreign ones', () => {
+    expect(pipelineQueueItemCoversIntegrations(['a', 'b'], ['b', 'a'])).toBe(
+      true
+    );
+    expect(pipelineQueueItemCoversIntegrations(['a', 'b'], ['a'])).toBe(false);
+    expect(pipelineQueueItemCoversIntegrations(['a', 'b'], ['a'], ['b'])).toBe(
+      true
+    );
+    expect(
+      pipelineQueueItemCoversIntegrations(['a', 'b'], ['a', 'b'], ['b'])
+    ).toBe(true);
+    expect(
+      pipelineQueueItemCoversIntegrations(['a', 'b'], ['a', 'c'], ['b'])
+    ).toBe(false);
+  });
+
+  it('copies an item with a skipped channel into a Pipeline with the same channels', async () => {
+    const queueItemCreate = jest.fn().mockResolvedValue({ id: 'copied-item' });
+    const transaction = {
+      model: {
+        $transaction: jest.fn(async (callback: any) =>
+          callback({
+            pipelineQueueItem: {
+              findFirst: jest
+                .fn()
+                .mockResolvedValueOnce({
+                  id: 'item',
+                  pipelineId: 'source',
+                  status: 'QUEUED',
+                  posts: [{ integrationId: 'channel-x' }],
+                  skippedIntegrations: [{ integrationId: 'channel-y' }],
+                })
+                .mockResolvedValueOnce(null),
+              create: queueItemCreate,
+              findMany: jest.fn().mockResolvedValue([]),
+              count: jest.fn().mockResolvedValue(1),
+            },
+            pipeline: {
+              findFirst: jest.fn().mockResolvedValue({
+                id: 'destination',
+                timezone: 'UTC',
+                active: true,
+                integrations: [
+                  { integrationId: 'channel-x' },
+                  { integrationId: 'channel-y' },
+                ],
+                scheduleSlots: [],
+              }),
+            },
+            post: {
+              findMany: jest.fn().mockResolvedValue([
+                {
+                  id: 'root-x',
+                  parentPostId: null,
+                  integrationId: 'channel-x',
+                  content: 'Hello',
+                  delay: 0,
+                  settings: '{}',
+                  image: '[]',
+                  intervalInDays: null,
+                  creationMethod: 'API',
+                  tags: [],
+                },
+              ]),
+              create: jest.fn().mockResolvedValue({ id: 'new-root' }),
+            },
+            pipelineQueueItemSkippedIntegration: {
+              findMany: jest
+                .fn()
+                .mockResolvedValue([{ integrationId: 'channel-y' }]),
+            },
+          })
+        ),
+      },
+    };
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      transaction as any
+    );
+
+    await expect(
+      repository.copyItem('org', 'item', 'destination')
+    ).resolves.toEqual(expect.objectContaining({ id: 'copied-item' }));
+    expect(queueItemCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          pipelineId: 'destination',
+          skippedIntegrations: { create: [{ integrationId: 'channel-y' }] },
+        }),
+      })
+    );
+  });
+
+  it('returns the channels a queue item skipped', async () => {
+    const repository = {
+      getPipeline: jest.fn().mockResolvedValue({
+        id: 'pipeline',
+        active: false,
+        timezone: 'UTC',
+        integrations: [
+          { integration: { id: 'posted', name: 'Posted' } },
+          { integration: { id: 'skipped', name: 'Skipped' } },
+        ],
+        scheduleSlots: [],
+        queueItems: [
+          {
+            id: 'item',
+            status: 'QUEUED',
+            posts: [
+              {
+                id: 'root',
+                parentPostId: null,
+                integration: { id: 'posted', name: 'Posted' },
+              },
+            ],
+            skippedIntegrations: [
+              {
+                integrationId: 'removed',
+                integration: { id: 'removed', name: 'Removed' },
+              },
+              {
+                integrationId: 'skipped',
+                integration: { id: 'skipped', name: 'Skipped' },
+              },
+              {
+                integrationId: 'posted',
+                integration: { id: 'posted', name: 'Posted' },
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    const service = new PipelineService(repository as any, {} as any);
+
+    await expect(service.getPipeline('org', 'pipeline')).resolves.toMatchObject(
+      {
+        queueItems: [
+          {
+            id: 'item',
+            skippedChannels: [{ id: 'skipped', name: 'Skipped' }],
+          },
+        ],
+      }
+    );
+    const detail = await service.getPipeline('org', 'pipeline');
+    expect(detail.queueItems[0].skippedChannels).toHaveLength(1);
   });
 
   it('gives a due repeat the next slot ahead of queued items', async () => {
@@ -2819,6 +3256,11 @@ describe('Pipeline API boundaries', () => {
         ]),
         create: postCreate,
       },
+      pipelineQueueItemSkippedIntegration: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ integrationId: 'skipped-channel' }]),
+      },
     };
     const repository = new PipelineRepository(
       { model: {} } as any,
@@ -2850,6 +3292,9 @@ describe('Pipeline API boundaries', () => {
         status: 'RECURRING',
         intervalInDays: 7,
         repeatAt: new Date('2026-08-17T10:00:00.000Z'),
+        skippedIntegrations: {
+          create: [{ integrationId: 'skipped-channel' }],
+        },
       }),
     });
     expect(postCreate).toHaveBeenCalledWith({

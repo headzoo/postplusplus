@@ -39,6 +39,21 @@ export const isActivePipelineIntegration = (
   integration?: { disabled?: boolean; deletedAt?: Date | string | null } | null
 ) => !integration || (!integration.disabled && !integration.deletedAt);
 
+// A queue item covers its Pipeline when every Pipeline channel is either
+// posted to or was explicitly skipped, and no post is outside the Pipeline.
+export const pipelineQueueItemCoversIntegrations = (
+  pipelineIntegrationIds: string[],
+  rootIntegrationIds: string[],
+  skippedIntegrationIds: string[] = []
+) =>
+  pipelineIntegrationIds
+    .filter(
+      (id) =>
+        rootIntegrationIds.includes(id) || !skippedIntegrationIds.includes(id)
+    )
+    .sort()
+    .join(',') === [...rootIntegrationIds].sort().join(',');
+
 export const pipelineIntegrationSelect = {
   id: true,
   internalId: true,
@@ -168,6 +183,9 @@ export class PipelineRepository {
               where: { deletedAt: null },
               select: pipelinePostSelect,
               orderBy: { createdAt: 'asc' },
+            },
+            skippedIntegrations: {
+              include: { integration: { select: pipelineIntegrationSelect } },
             },
           },
           orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
@@ -375,6 +393,12 @@ export class PipelineRepository {
           await tx.pipelinePlug.deleteMany({
             where: {
               pipelineId: id,
+              integrationId: { in: removedIntegrationIds },
+            },
+          });
+          await tx.pipelineQueueItemSkippedIntegration.deleteMany({
+            where: {
+              pipelineQueueItem: { pipelineId: id },
               integrationId: { in: removedIntegrationIds },
             },
           });
@@ -748,7 +772,8 @@ export class PipelineRepository {
     pipelineId: string,
     group: string,
     idempotencyKey?: string,
-    intervalInDays?: number
+    intervalInDays?: number,
+    skippedIntegrationIds: string[] = []
   ) {
     return this.withSerializableRetry(async (tx) => {
       const pipeline = await tx.pipeline.findFirst({
@@ -789,7 +814,11 @@ export class PipelineRepository {
       if (
         !posts.length ||
         !roots.length ||
-        pipelineIntegrationIds.join(',') !== rootIntegrationIds.join(',')
+        !pipelineQueueItemCoversIntegrations(
+          pipelineIntegrationIds,
+          rootIntegrationIds,
+          skippedIntegrationIds
+        )
       ) {
         return false;
       }
@@ -806,6 +835,15 @@ export class PipelineRepository {
           ...(intervalInDays ? { intervalInDays } : {}),
           position: (last?.position || 0) + QUEUE_POSITION_INCREMENT,
           status: 'CREATING',
+          ...(skippedIntegrationIds.length
+            ? {
+                skippedIntegrations: {
+                  create: skippedIntegrationIds.map((integrationId) => ({
+                    integrationId,
+                  })),
+                },
+              }
+            : {}),
         },
       });
       const linked = await tx.post.updateMany({
@@ -840,7 +878,11 @@ export class PipelineRepository {
       if (
         verified.length !== posts.length ||
         verifiedRoots.length !== roots.length ||
-        pipelineIntegrationIds.join(',') !== verifiedIntegrationIds.join(',')
+        !pipelineQueueItemCoversIntegrations(
+          pipelineIntegrationIds,
+          verifiedIntegrationIds,
+          skippedIntegrationIds
+        )
       ) {
         throw new Error('Pipeline posts could not be verified after linking');
       }
@@ -918,6 +960,7 @@ export class PipelineRepository {
             where: { parentPostId: null, deletedAt: null },
             select: { integrationId: true },
           },
+          skippedIntegrations: { select: { integrationId: true } },
         },
       });
       const destination = await tx.pipeline.findFirst({
@@ -937,7 +980,16 @@ export class PipelineRepository {
       const destinationChannels = destination.integrations
         .map((entry: any) => entry.integrationId)
         .sort();
-      if (itemChannels.join(',') !== destinationChannels.join(',')) {
+      const skippedChannels = (item.skippedIntegrations || []).map(
+        (entry: any) => entry.integrationId
+      );
+      if (
+        !pipelineQueueItemCoversIntegrations(
+          destinationChannels,
+          itemChannels,
+          skippedChannels
+        )
+      ) {
         return false;
       }
       const position = await this.positionFor(
@@ -983,6 +1035,7 @@ export class PipelineRepository {
             where: { parentPostId: null, deletedAt: null },
             select: { integrationId: true },
           },
+          skippedIntegrations: { select: { integrationId: true } },
         },
       });
       if (!item) {
@@ -1013,7 +1066,16 @@ export class PipelineRepository {
       const destinationChannels = destination.integrations
         .map((entry: any) => entry.integrationId)
         .sort();
-      if (itemChannels.join(',') !== destinationChannels.join(',')) {
+      const skippedChannels = (item.skippedIntegrations || []).map(
+        (entry: any) => entry.integrationId
+      );
+      if (
+        !pipelineQueueItemCoversIntegrations(
+          destinationChannels,
+          itemChannels,
+          skippedChannels
+        )
+      ) {
         return false;
       }
       return this.cloneQueueItemPostsToPipeline(
@@ -1614,6 +1676,11 @@ export class PipelineRepository {
     if (!roots.length) {
       return null;
     }
+    const skippedIntegrations =
+      await tx.pipelineQueueItemSkippedIntegration.findMany({
+        where: { pipelineQueueItemId: sourceItemId },
+        select: { integrationId: true },
+      });
 
     const lastQueued = repeat
       ? null
@@ -1649,6 +1716,17 @@ export class PipelineRepository {
           ? PipelineQueueItemStatus.RECURRING
           : PipelineQueueItemStatus.QUEUED,
         ...(repeat || {}),
+        ...(skippedIntegrations.length
+          ? {
+              skippedIntegrations: {
+                create: skippedIntegrations.map(
+                  (entry: { integrationId: string }) => ({
+                    integrationId: entry.integrationId,
+                  })
+                ),
+              },
+            }
+          : {}),
       },
     });
 

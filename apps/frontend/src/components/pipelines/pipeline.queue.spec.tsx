@@ -189,6 +189,27 @@ describe('PipelineQueue status panels', () => {
     expect(within(published).getByText('published content')).toBeTruthy();
   });
 
+  it('shows the channels a queue item skipped', () => {
+    const skipped = {
+      ...queueItem('skipping', 'QUEUED', 1),
+      skippedChannels: [{ ...integration, id: 'skipped', name: 'Media Only' }],
+    };
+    render(
+      <PipelineQueue
+        pipeline={{
+          ...pipeline,
+          queueItems: [skipped, queueItem('complete', 'QUEUED', 2)],
+        }}
+        pipelines={[pipeline]}
+        mutate={jest.fn()}
+      />
+    );
+
+    const queue = screen.getByRole('region', { name: 'Queue' });
+
+    expect(within(queue).getAllByText('Skipped: Media Only')).toHaveLength(1);
+  });
+
   it('lists publishing and failed items newest first', () => {
     render(
       <PipelineQueue

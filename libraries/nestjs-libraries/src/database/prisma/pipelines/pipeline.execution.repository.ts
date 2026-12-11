@@ -9,6 +9,7 @@ import {
   PIPELINE_SLOT_ARM_AHEAD_MS,
   getUpcomingPipelineSlots,
 } from './pipeline.schedule';
+import { pipelineQueueItemCoversIntegrations } from './pipeline.repository';
 import {
   ClaimPipelineSlotRequest,
   ClaimPipelineSlotResponse,
@@ -305,6 +306,7 @@ export class PipelineExecutionRepository {
             where: { deletedAt: null },
             include: { integration: true },
           },
+          skippedIntegrations: { select: { integrationId: true } },
         },
       });
       const item =
@@ -321,6 +323,7 @@ export class PipelineExecutionRepository {
               where: { deletedAt: null },
               include: { integration: true },
             },
+            skippedIntegrations: { select: { integrationId: true } },
           },
         }));
       if (!item) {
@@ -334,6 +337,9 @@ export class PipelineExecutionRepository {
       const rootIntegrationIds = roots
         .map((post: any) => post.integrationId)
         .sort();
+      const skippedIntegrationIds = (item.skippedIntegrations || []).map(
+        (entry: any) => entry.integrationId
+      );
       const invalidIntegration = pipeline.integrations.some(
         (entry: any) =>
           entry.integration.deletedAt || entry.integration.disabled
@@ -341,7 +347,11 @@ export class PipelineExecutionRepository {
       const invalidContent =
         !roots.length ||
         item.posts.some((post: any) => post.state !== 'DRAFT') ||
-        expectedIntegrationIds.join(',') !== rootIntegrationIds.join(',');
+        !pipelineQueueItemCoversIntegrations(
+          expectedIntegrationIds,
+          rootIntegrationIds,
+          skippedIntegrationIds
+        );
 
       if (invalidIntegration || invalidContent) {
         const reason = invalidIntegration

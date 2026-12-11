@@ -27,7 +27,10 @@ import { useToaster } from '@gitroom/react/toaster/toaster';
 import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
-import { useModals } from '@gitroom/frontend/components/layout/new-modal';
+import {
+  useDecisionModal,
+  useModals,
+} from '@gitroom/frontend/components/layout/new-modal';
 import { capitalize } from 'lodash';
 import { SelectCustomer } from '@gitroom/frontend/components/launches/select.customer';
 import { CopilotAssistantPopup } from '@gitroom/frontend/components/layout/copilot.assistant.popup';
@@ -78,6 +81,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   const [loading, setLoading] = useState(false);
   const toaster = useToaster();
   const modal = useModals();
+  const decision = useDecisionModal();
   const router = useRouter();
   const { mutate: mutateSWR } = useSWRConfig();
   const { reloadCalendarView } = useCalendar();
@@ -634,6 +638,10 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         )
       );
 
+      // Pipeline channels the user chose to leave out because the post does
+      // not meet their requirements.
+      const skippedIds: string[] = [];
+
       if (!dummy) {
         const checkAllValid = await (
           await fetch('/posts/valid', {
@@ -663,8 +671,85 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           return;
         }
 
+        if (shouldEnqueueInPipeline) {
+          const failing = checkAllValid.filter(
+            (p: any) => p.valid === false || p.errors !== true || p.tooLong
+          );
+          if (failing.length && failing.length < checkAllValid.length) {
+            const approved = await decision.open({
+              title: t(
+                'pipeline_skip_channels_title',
+                "Some channels can't publish this post"
+              ),
+              description: (
+                <div className="flex flex-col gap-[12px]">
+                  <div>
+                    {t(
+                      'pipeline_skip_channels_description',
+                      "This post doesn't meet the requirements of these channels:"
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-[4px]">
+                    {failing.map((item: any) => (
+                      <div key={item.id}>
+                        {capitalize(item.identifier.split('-')[0])} ({item.name}
+                        ):{' '}
+                        {item.valid === false
+                          ? item.settingsError ||
+                            t(
+                              'please_fix_your_settings',
+                              'Please fix your settings'
+                            )
+                          : item.errors !== true
+                          ? item.errors
+                          : t(
+                              'post_is_too_long',
+                              'post is too long, please fix it'
+                            )}
+                      </div>
+                    ))}
+                  </div>
+                  <div>
+                    {t(
+                      'pipeline_skip_channels_remaining',
+                      'You can still add it to the Pipeline for:'
+                    )}{' '}
+                    {checkAllValid
+                      .filter((item: any) => !failing.includes(item))
+                      .map((item: any) => item.name)
+                      .join(', ')}
+                  </div>
+                  {!!repeater && (
+                    <div>
+                      {t(
+                        'pipeline_skip_channels_repeat',
+                        'This also applies to every repeat of this post.'
+                      )}
+                    </div>
+                  )}
+                </div>
+              ),
+              approveLabel: t(
+                'pipeline_skip_channels_approve',
+                'Add to Pipeline without them'
+              ),
+              cancelLabel: t(
+                'pipeline_skip_channels_cancel',
+                'Go back and fix'
+              ),
+            });
+            if (approved) {
+              skippedIds.push(...failing.map((item: any) => item.id));
+            }
+          }
+        }
+
         if (type !== 'draft') {
           for (const item of checkAllValid) {
+            if (skippedIds.includes(item.id)) {
+              continue;
+            }
+
             if (item.valid === false) {
               toaster.show(
                 `${capitalize(item.identifier.split('-')[0])} (${item.name}): ${
@@ -720,7 +805,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               messages: allValues
                 // platforms that remove links won't keep shortlinks either
                 .filter(
-                  (p: any) => !integrationById(p.id)?.integration?.stripLinks
+                  (p: any) =>
+                    !skippedIds.includes(p.id) &&
+                    !integrationById(p.id)?.integration?.stripLinks
                 )
                 .flatMap((p: any) => p.values.flatMap((a: any) => a.content)),
             }),
@@ -770,8 +857,13 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               ...(repeater ? { inter: repeater } : {}),
               tags,
               shortLink,
-              posts,
+              posts: posts.filter(
+                (post: any) => !skippedIds.includes(post.integration.id)
+              ),
             },
+            ...(skippedIds.length
+              ? { skippedIntegrations: skippedIds.map((id) => ({ id })) }
+              : {}),
           }
         : undefined;
 
@@ -928,6 +1020,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       editingFutureRecurrence,
       selectedIntegrations,
       modal,
+      decision,
       t,
     ]
   );

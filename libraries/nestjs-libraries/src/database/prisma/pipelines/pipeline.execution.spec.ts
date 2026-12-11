@@ -1027,6 +1027,66 @@ describe('Pipeline execution', () => {
     );
   });
 
+  it('claims an item whose missing channel was skipped but not one posting outside the Pipeline', async () => {
+    const twoChannels = () =>
+      pipeline({
+        integrations: [
+          ...pipeline().integrations,
+          {
+            integrationId: 'skipped-channel',
+            integration: {
+              id: 'skipped-channel',
+              disabled: false,
+              deletedAt: null,
+            },
+          },
+        ],
+      });
+    const claim = (item: Record<string, unknown>) => {
+      const tx = {
+        pipeline: { findUnique: jest.fn().mockResolvedValue(twoChannels()) },
+        pipelineSlotExecution: {
+          findUnique: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ id: 'execution' }),
+        },
+        pipelineQueueItem: {
+          findFirst: jest.fn().mockResolvedValue(item),
+          update: jest.fn().mockResolvedValue({}),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        post: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      };
+      return new PipelineExecutionRepository(
+        { model: {} } as any,
+        {
+          model: { $transaction: (run: (value: any) => any) => run(tx) },
+        } as any
+      ).claimSlot(request);
+    };
+    const skippedIntegrations = [{ integrationId: 'skipped-channel' }];
+
+    await expect(
+      claim({ ...queueItem(), skippedIntegrations })
+    ).resolves.toMatchObject({
+      outcome: 'CLAIMED',
+      roots: [expect.objectContaining({ postId: 'post-1' })],
+    });
+    await expect(claim(queueItem())).resolves.toMatchObject({
+      outcome: 'FAILED',
+      reason:
+        'Pipeline queue content no longer matches its configured integrations',
+    });
+    await expect(
+      claim({
+        id: 'item-1',
+        skippedIntegrations,
+        posts: [
+          { ...queueItem().posts[0], integrationId: 'different-channel' },
+        ],
+      })
+    ).resolves.toMatchObject({ outcome: 'FAILED', roots: [] });
+  });
+
   it('fails changed queue content before dispatching any roots', async () => {
     const tx = {
       pipeline: { findUnique: jest.fn().mockResolvedValue(pipeline()) },

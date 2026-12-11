@@ -430,7 +430,7 @@ model Customer {
 }
 
 model Integration {
-  id                                  String                               @id @default(cuid())
+  id                                  String                                @id @default(cuid())
   internalId                          String
   organizationId                      String
   name                                String
@@ -438,34 +438,35 @@ model Integration {
   providerIdentifier                  String
   type                                String
   token                               String
-  disabled                            Boolean                              @default(false)
+  disabled                            Boolean                               @default(false)
   tokenExpiration                     DateTime?
   refreshToken                        String?
   profile                             String?
   deletedAt                           DateTime?
-  createdAt                           DateTime                             @default(now())
-  updatedAt                           DateTime?                            @updatedAt
-  inBetweenSteps                      Boolean                              @default(false)
-  refreshNeeded                       Boolean                              @default(false)
-  postingTimes                        String                               @default("[{\"time\":120}, {\"time\":400}, {\"time\":700}]")
+  createdAt                           DateTime                              @default(now())
+  updatedAt                           DateTime?                             @updatedAt
+  inBetweenSteps                      Boolean                               @default(false)
+  refreshNeeded                       Boolean                               @default(false)
+  postingTimes                        String                                @default("[{\"time\":120}, {\"time\":400}, {\"time\":700}]")
   customInstanceDetails               String?
   customerId                          String?
   rootInternalId                      String?
-  additionalSettings                  String?                              @default("[]")
-  strategyId                          String                               @default("grow_audience")
-  strategyVersion                     Int                                  @default(1)
-  leadDiscoveryEnabled                Boolean                              @default(false)
-  leadDiscoveryDailyQuota             Int                                  @default(5)
+  additionalSettings                  String?                               @default("[]")
+  strategyId                          String                                @default("grow_audience")
+  strategyVersion                     Int                                   @default(1)
+  leadDiscoveryEnabled                Boolean                               @default(false)
+  leadDiscoveryDailyQuota             Int                                   @default(5)
   utmParams                           String?
   exisingPlugData                     ExisingPlugData[]
-  customer                            Customer?                            @relation(fields: [customerId], references: [id])
-  organization                        Organization                         @relation(fields: [organizationId], references: [id])
+  customer                            Customer?                             @relation(fields: [customerId], references: [id])
+  organization                        Organization                          @relation(fields: [organizationId], references: [id])
   webhooks                            IntegrationsWebhooks[]
   orderItems                          OrderItems[]
   plugs                               Plugs[]
   pipelinePlugs                       PipelinePlug[]
   posts                               Post[]
   pipelineIntegrations                PipelineIntegration[]
+  pipelineQueueItemSkips              PipelineQueueItemSkippedIntegration[]
   noticeReads                         IntegrationNoticeRead[]
   channelAudienceMembers              ChannelAudienceMember[]
   channelInteractionEvents            ChannelInteractionEvent[]
@@ -1099,24 +1100,25 @@ model PipelineScheduleSlot {
 }
 
 model PipelineQueueItem {
-  id             String                  @id @default(uuid())
-  pipelineId     String
-  group          String                  @unique
-  idempotencyKey String?                 @unique
-  position       Int
-  status         PipelineQueueItemStatus @default(QUEUED)
-  claimedAt      DateTime?
-  publishedAt    DateTime?
-  failedAt       DateTime?
-  deletedAt      DateTime?
-  error          String?
-  intervalInDays Int?
-  repeatAt       DateTime?
-  createdAt      DateTime                @default(now())
-  updatedAt      DateTime                @updatedAt
-  pipeline       Pipeline                @relation(fields: [pipelineId], references: [id])
-  posts          Post[]
-  slotExecutions PipelineSlotExecution[]
+  id                  String                                @id @default(uuid())
+  pipelineId          String
+  group               String                                @unique
+  idempotencyKey      String?                               @unique
+  position            Int
+  status              PipelineQueueItemStatus               @default(QUEUED)
+  claimedAt           DateTime?
+  publishedAt         DateTime?
+  failedAt            DateTime?
+  deletedAt           DateTime?
+  error               String?
+  intervalInDays      Int?
+  repeatAt            DateTime?
+  createdAt           DateTime                              @default(now())
+  updatedAt           DateTime                              @updatedAt
+  pipeline            Pipeline                              @relation(fields: [pipelineId], references: [id])
+  posts               Post[]
+  slotExecutions      PipelineSlotExecution[]
+  skippedIntegrations PipelineQueueItemSkippedIntegration[]
 
   @@index([pipelineId, status, position])
   @@index([pipelineId, status, position, createdAt, id])
@@ -1125,6 +1127,18 @@ model PipelineQueueItem {
   @@index([deletedAt])
   @@index([status, repeatAt])
   @@index([intervalInDays, status])
+}
+
+model PipelineQueueItemSkippedIntegration {
+  pipelineQueueItemId String
+  integrationId       String
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  pipelineQueueItem   PipelineQueueItem @relation(fields: [pipelineQueueItemId], references: [id], onDelete: Cascade)
+  integration         Integration       @relation(fields: [integrationId], references: [id])
+
+  @@id([pipelineQueueItemId, integrationId])
+  @@index([integrationId, pipelineQueueItemId])
 }
 
 model PipelineSlotExecution {

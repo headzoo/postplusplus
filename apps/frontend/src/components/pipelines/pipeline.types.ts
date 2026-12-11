@@ -83,6 +83,7 @@ export interface PipelineQueueItem {
     }>;
     tags?: Array<{ tag: { name: string } }>;
   }>;
+  skippedChannels?: Integrations[];
 }
 
 export interface CreatePipelinePayload {

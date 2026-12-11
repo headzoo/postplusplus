@@ -276,6 +276,19 @@ export class PipelineService {
         intervalInDays: item.intervalInDays,
         repeatAt: item.repeatAt,
         posts: (item.posts || []).map((post) => this.toComposerPost(post)),
+        skippedChannels: (item.skippedIntegrations || [])
+          .filter(
+            (skipped) =>
+              pipeline.integrations.some(
+                ({ integration }) => integration.id === skipped.integrationId
+              ) &&
+              !(item.posts || []).some(
+                (post) =>
+                  !post.parentPostId &&
+                  post.integration?.id === skipped.integrationId
+              )
+          )
+          .map(({ integration }) => this.toComposerIntegration(integration)),
       })),
       nextSlot: slots[0],
       projections: pipeline.queueItems.map((item) => ({

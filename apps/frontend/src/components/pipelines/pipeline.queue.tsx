@@ -53,6 +53,7 @@ const queueStatusClass = (status: PipelineQueueItem['status']) =>
     : 'border-newBorder opacity-70';
 
 const QueuePostPreview: FC<{ item: PipelineQueueItem }> = ({ item }) => {
+  const t = useT();
   const mediaDir = useMediaDirectory();
   const roots = item.posts.filter((post) => !post.parentPostId);
   const primary = roots[0];
@@ -116,6 +117,12 @@ const QueuePostPreview: FC<{ item: PipelineQueueItem }> = ({ item }) => {
               {post.integration.name}
             </span>
           ))}
+        </div>
+      )}
+      {!!item.skippedChannels?.length && (
+        <div className="text-[11px] opacity-60">
+          {t('pipeline_skipped_channels', 'Skipped')}:{' '}
+          {item.skippedChannels.map((channel) => channel.name).join(', ')}
         </div>
       )}
     </div>

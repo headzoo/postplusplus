@@ -47,9 +47,26 @@ export class PipelineManager {
       .filter((item) => isActivePipelineIntegration(item.integration))
       .map((item) => item.integrationId)
       .sort();
-    const postChannels = body.post.posts
-      .map((item) => item.integration.id)
-      .sort();
+    const skippedIntegrations = body.skippedIntegrations || [];
+    if (
+      !Array.isArray(skippedIntegrations) ||
+      skippedIntegrations.some((item) => typeof item?.id !== 'string')
+    ) {
+      throw new BadRequestException(
+        'Pipeline skipped integrations must be a list of integrations'
+      );
+    }
+    const skippedChannels = skippedIntegrations.map((item) => item.id);
+    if (!Array.isArray(body.post?.posts) || !body.post.posts.length) {
+      throw new BadRequestException(
+        'Pipeline content must contain at least one Pipeline integration'
+      );
+    }
+    // Every Pipeline channel must be either posted to or explicitly skipped.
+    const postChannels = [
+      ...body.post.posts.map((item) => item.integration.id),
+      ...skippedChannels,
+    ].sort();
     if (
       pipelineChannels.length !== postChannels.length ||
       pipelineChannels.some((id, index) => id !== postChannels[index])
@@ -103,7 +120,8 @@ export class PipelineManager {
         pipeline.id,
         group,
         idempotencyKey,
-        inter
+        inter,
+        skippedChannels
       );
       if (queueItem === false) {
         throw new BadRequestException(

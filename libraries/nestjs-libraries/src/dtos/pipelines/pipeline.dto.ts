@@ -149,6 +149,12 @@ export class EnqueuePipelinePostDto {
   @Type(() => PipelinePostDto)
   @ValidateNested()
   post: PipelinePostDto;
+
+  @IsOptional()
+  @IsArray()
+  @Type(() => PipelineIntegrationDto)
+  @ValidateNested({ each: true })
+  skippedIntegrations?: PipelineIntegrationDto[];
 }
 
 export class ReorderPipelineQueueItemDto {
