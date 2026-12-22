@@ -17,7 +17,6 @@ import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.reque
 import { Organization, User } from '@prisma/client';
 import { GetUserFromRequest } from '@gitroom/nestjs-libraries/user/user.from.request';
 import { SubscriptionService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service';
-import { MastraAgent } from '@ag-ui/mastra';
 import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
 import { Request, Response } from 'express';
 import { RequestContext } from '@mastra/core/di';
@@ -256,13 +255,11 @@ export class CopilotController {
     organization: Organization,
     user?: User
   ) {
-    const mastra = await this._mastraService.mastra();
     const requestContext = this.createRequestContext(req, organization, user);
-    const agents = MastraAgent.getLocalAgents({
-      resourceId: organization.id,
-      mastra,
-      requestContext: requestContext as any,
-    });
+    const agents = await this._mastraService.agents(
+      organization.id,
+      requestContext
+    );
 
     return new CopilotRuntime({ agents });
   }
@@ -338,13 +335,11 @@ export class CopilotController {
     @GetOrgFromRequest() organization: Organization,
     @Param('thread') threadId: string
   ): Promise<any> {
-    const mastra = await this._mastraService.mastra();
-    const memory = await mastra.getAgent('postiz').getMemory();
     try {
-      return await memory.recall({
-        resourceId: organization.id,
-        threadId,
-      });
+      return await this._mastraService.threadMessages(
+        organization.id,
+        threadId
+      );
     } catch (err) {
       Logger.warn(`Could not recall messages for thread ${threadId}: ${err}`);
       return { messages: [] };
@@ -354,14 +349,7 @@ export class CopilotController {
   @Get('/list')
   @CheckPolicies([AuthorizationActions.Create, Sections.AI])
   async getList(@GetOrgFromRequest() organization: Organization) {
-    const mastra = await this._mastraService.mastra();
-    const memory = await mastra.getAgent('postiz').getMemory();
-    const list = await memory.listThreads({
-      filter: { resourceId: organization.id },
-      perPage: 100000,
-      page: 0,
-      orderBy: { field: 'createdAt', direction: 'DESC' },
-    });
+    const list = await this._mastraService.threads(organization.id);
 
     return {
       threads: list.threads.map((p) => ({

@@ -103,9 +103,21 @@ Sean wanted the report written into the chat by the agent he then talks to, in t
 - Reports written the old way are not in their threads, so the page and the agent treat them as no report and a new one can be written at once. `generateReport`, the report workflow and `OpenaiService.generatePerformanceReport` are no longer started by anything and stay only for a report that was pending at deploy.
 - `PERFORMANCE_REPORT_MODEL` is gone: the report's model is the agent's.
 
-### Open: saved threads repeat and lose messages (all agent chats)
+### Fixed: saved threads repeated and lost messages (all agent chats)
 
-Found in review, by running the installed Mastra packages with a mock model. CopilotKit sends the whole conversation on every turn, the `@ag-ui/mastra` adapter passes it on without message ids, and Mastra saves it again each time. `GET /copilot/:thread/list` returns only the last 10 saved messages. So after one follow-up a reload shows the first exchange twice, and after about five the report is no longer among the messages a reload brings back. The Agent page has the same fault. Not fixed here: it is in the plumbing every agent chat shares and needs a running backend to test.
+Found in review, by running the installed Mastra packages with a mock model. CopilotKit sends the whole conversation on every turn, the `@ag-ui/mastra` adapter passes it on without message ids, and Mastra saved it again each time. `GET /copilot/:thread/list` returned only the last 10 saved messages. So after one follow-up a reload showed the first exchange twice, and after about five the report was no longer among the messages a reload brought back. The Agent page had the same fault.
+
+The fix is in `MastraService` (`libraries/nestjs-libraries/src/chat/mastra.service.ts`), which the copilot controller now goes through for both the runtime's agents and the thread list:
+
+- **Saving.** The agent handed to the adapter is wrapped. Of the conversation the page sends, it passes on only what comes after the thread's last saved message; where the page does not hold that message, what comes after the assistant's last message. The results of the agent's own tools are left out (they are saved already). The result of a tool the page ran itself, such as the scheduling modal, is kept. The agent reads the rest of the conversation from the thread: the last 40 saved messages (`lastMessages` in `load.tools.service.ts`).
+- **Marking.** On a thread's first turn after the fix, its metadata gets `savedOnceSince`, the time from which each message is saved once. Mastra replaces a thread's metadata with what it is given, so the mark is given once, together with what the thread already has, except `workingMemory`: Mastra would copy that over the organization's own. A thread of another organization is passed on untouched.
+- **Reading.** A marked thread returns the last 10 messages from before the mark (what it returned before) and then every message from the mark on. A thread with no mark is read as before.
+
+Threads that existed before the fix keep the repeats they already have; nothing is rewritten.
+
+Still saved twice, once per occurrence: the question when an answer is regenerated (the rejected answer also stays in the thread), and a turn that was stopped and followed by a new question while the stopped answer was still being written (the adapter does not pass the stop on to the server).
+
+Checked with the real adapter and real Mastra memory (in-memory store, scripted model) in a one-off script outside the repo, because Mastra does not load inside this repo's jest. The spec in the repo (`mastra.service.spec.ts`) uses mocks. Not checked: the Postgres store, a real model, a browser.
 
 ## What could not be checked on this machine
 
@@ -123,4 +135,4 @@ Found in review, by running the installed Mastra packages with a mock model. Cop
 1. Specs pass; `pnpm check` is clean apart from the one test that was already failing (`render.analytics.spec.tsx`).
 2. Schema probes: the rerank and the report schemas are accepted by OpenAI.
 3. On a scratch database (made beside the dev one, dropped after): `pipelineScheduleUpdate` changes a test pipeline's slots through the real service and returns before and after; a pipeline of another organization is refused; `channelPerformanceReport` returns a saved report with its input.
-4. The backend cannot start on this machine (no Temporal), so the live look comes after Sean deploys the backend, orchestrator and frontend. Then, on postplusplus.com/performance: the report shows with prompt buttons under it; a question gets an answer that quotes the report's numbers; "post less on the Personal pipeline" gets a proposed schedule and a question; "yes" changes it, and the Pipelines page shows the new times; reloading the page brings the conversation back.
+4. The backend cannot start on this machine (no Temporal), so the live look comes after Sean deploys the backend, orchestrator and frontend. Then, on postplusplus.com/performance: the report shows with prompt buttons under it; a question gets an answer that quotes the report's numbers; "post less on the Personal pipeline" gets a proposed schedule and a question; "yes" changes it, and the Pipelines page shows the new times; reloading the page brings the whole conversation back, with no message repeated, also after more than five follow-ups.

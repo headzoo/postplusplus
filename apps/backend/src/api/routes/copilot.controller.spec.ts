@@ -1,15 +1,9 @@
 const nodeEndpoint = jest.fn();
-const getLocalAgents = jest.fn();
-const mastra = {};
 
 jest.mock('@copilotkit/runtime', () => ({
   CopilotRuntime: jest.fn().mockImplementation((options) => options),
   OpenAIAdapter: jest.fn().mockImplementation((options) => options),
   copilotRuntimeNodeHttpEndpoint: jest.fn(() => nodeEndpoint),
-}));
-
-jest.mock('@ag-ui/mastra', () => ({
-  MastraAgent: { getLocalAgents },
 }));
 
 jest.mock('@mastra/core/di', () => ({
@@ -41,7 +35,11 @@ describe('CopilotController', () => {
   const organization = { id: 'org-server' } as any;
   const user = { id: 'user-server' } as any;
   const subscriptionService = {} as any;
-  const mastraService = { mastra: jest.fn().mockResolvedValue(mastra) };
+  const mastraService = {
+    agents: jest.fn(),
+    threadMessages: jest.fn(),
+    threads: jest.fn(),
+  };
   const request = {
     body: {
       variables: {
@@ -111,7 +109,7 @@ describe('CopilotController', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.OPENAI_API_KEY = 'test-key';
-    getLocalAgents.mockReturnValue({ postiz: { name: 'postiz' } });
+    mastraService.agents.mockResolvedValue({ postiz: { name: 'postiz' } });
     nodeEndpoint.mockReturnValue('handled');
   });
 
@@ -197,15 +195,55 @@ describe('CopilotController', () => {
       controller.agent(request, response, organization, user)
     ).resolves.toBe('handled');
 
-    expect(getLocalAgents).toHaveBeenCalledTimes(2);
-    expect(getLocalAgents).toHaveBeenNthCalledWith(
+    expect(mastraService.agents).toHaveBeenCalledTimes(2);
+    expect(mastraService.agents).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ mastra, resourceId: organization.id })
+      organization.id,
+      expect.anything()
     );
-    expect(getLocalAgents).toHaveBeenNthCalledWith(
+    expect(mastraService.agents).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ mastra, resourceId: organization.id })
+      organization.id,
+      expect.anything()
     );
+  });
+
+  it("reads a thread's messages for the organization, and none when that fails", async () => {
+    const controller = new CopilotController(
+      subscriptionService,
+      mastraService as any
+    );
+    const messages = [{ id: 'm1', role: 'user', content: { content: 'Hi' } }];
+    mastraService.threadMessages.mockResolvedValueOnce({ messages });
+
+    await expect(
+      controller.getMessagesList(organization, 'thread-1')
+    ).resolves.toEqual({ messages });
+    expect(mastraService.threadMessages).toHaveBeenCalledWith(
+      organization.id,
+      'thread-1'
+    );
+
+    // Another organization's thread, or one that does not exist.
+    mastraService.threadMessages.mockRejectedValueOnce(new Error('not yours'));
+    await expect(
+      controller.getMessagesList(organization, 'thread-2')
+    ).resolves.toEqual({ messages: [] });
+  });
+
+  it("lists the organization's threads by id and title", async () => {
+    const controller = new CopilotController(
+      subscriptionService,
+      mastraService as any
+    );
+    mastraService.threads.mockResolvedValueOnce({
+      threads: [{ id: 'thread-1', title: 'A title', resourceId: 'org' }],
+    });
+
+    await expect(controller.getList(organization)).resolves.toEqual({
+      threads: [{ id: 'thread-1', title: 'A title' }],
+    });
+    expect(mastraService.threads).toHaveBeenCalledWith(organization.id);
   });
 
   it('passes on only the known Performance-page fields, and none that fail their pattern', () => {
@@ -263,8 +301,8 @@ describe('CopilotController', () => {
     await controller.chatAgent(request, response, organization, user);
     await controller.agent(request, response, organization, user);
 
-    const chatContext = getLocalAgents.mock.calls[0][0].requestContext;
-    const agentContext = getLocalAgents.mock.calls[1][0].requestContext;
+    const chatContext = mastraService.agents.mock.calls[0][1];
+    const agentContext = mastraService.agents.mock.calls[1][1];
 
     expect(chatContext.get('followerPage')).toEqual(
       agentContext.get('followerPage')
@@ -297,8 +335,7 @@ describe('CopilotController', () => {
       controller.agent(request, response, organization, user)
     ).resolves.toBeUndefined();
 
-    expect(mastraService.mastra).not.toHaveBeenCalled();
-    expect(getLocalAgents).not.toHaveBeenCalled();
+    expect(mastraService.agents).not.toHaveBeenCalled();
     expect(nodeEndpoint).not.toHaveBeenCalled();
   });
 });

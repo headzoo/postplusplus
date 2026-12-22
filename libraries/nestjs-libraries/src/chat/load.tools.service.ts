@@ -434,6 +434,9 @@ export class LoadToolsService {
       memory: new Memory({
         storage: pStore,
         options: {
+          // A request hands the agent only its new messages (see
+          // mastra.service.ts), so this is all it reads of the conversation.
+          lastMessages: 40,
           generateTitle: true,
           workingMemory: {
             enabled: true,
