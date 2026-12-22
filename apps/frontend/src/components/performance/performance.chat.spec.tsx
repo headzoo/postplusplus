@@ -10,8 +10,9 @@ import type { PerformanceReport } from './performance.types';
 
 let kitProps: any;
 let chatProps: any;
+let loadProps: any;
 let messages: Array<{ role: string; content?: string; state?: unknown }> = [];
-const loadMessages = jest.fn();
+const appendMessage = jest.fn();
 
 jest.mock('@copilotkit/react-core', () => ({
   CopilotKit: (props: any) => {
@@ -19,6 +20,7 @@ jest.mock('@copilotkit/react-core', () => ({
     return <div data-testid="copilot-kit">{props.children}</div>;
   },
   useCopilotMessagesContext: () => ({ messages }),
+  useCopilotChat: () => ({ appendMessage }),
 }));
 
 jest.mock('@copilotkit/react-ui', () => ({
@@ -31,33 +33,31 @@ jest.mock('@copilotkit/react-ui', () => ({
   ),
 }));
 
-jest.mock('@gitroom/frontend/components/agents/agent.load.messages', () => ({
-  LoadMessages: (props: any) => {
-    loadMessages(props);
-    return null;
+jest.mock('@copilotkit/runtime-client-gql', () => ({
+  Role: { User: 'user' },
+  TextMessage: function TextMessage(this: any, props: any) {
+    Object.assign(this, props);
   },
 }));
 
-jest.mock(
-  '@gitroom/frontend/components/performance/performance.sections',
-  () => ({
-    PerformanceReportMessage: (props: any) => (
-      <div data-testid="report-message">
-        {props.report.status}: {props.report.report?.headline}
-      </div>
-    ),
-  })
-);
+jest.mock('@gitroom/frontend/components/agents/agent.load.messages', () => ({
+  LoadMessages: (props: any) => {
+    loadProps = props;
+    return null;
+  },
+}));
 
 jest.mock('@gitroom/react/helpers/variable.context', () => ({
   useVariables: () => ({ backendUrl: 'https://api.example' }),
 }));
 
 jest.mock('@gitroom/react/translation/get.transation.service.client', () => ({
-  useT: () => (_key: string, fallback: string) => fallback,
+  useT:
+    () => (_key: string, fallback: string, values?: Record<string, unknown>) =>
+      fallback.replace(/{{(\w+)}}/g, (_match, name) => String(values?.[name])),
 }));
 
-const report = (followUps?: string[]): PerformanceReport => ({
+const report: PerformanceReport = {
   id: 'report-1',
   threadId: '0b0f6a9c-1111-5222-a333-444455556666',
   status: 'READY',
@@ -67,24 +67,20 @@ const report = (followUps?: string[]): PerformanceReport => ({
   createdAt: '2026-12-22T10:05:00.000Z',
   current: true,
   error: null,
-  report: {
-    headline: 'Post less.',
-    findings: [],
-    changes: [
-      { title: 'Post less on Funny', detail: 'Once a day.', evidence: '' },
-    ],
-    limits: [],
-    ...(followUps ? { followUps } : {}),
-  },
-});
+};
 
-const renderChat = (followUps?: string[]) =>
+const writePrompt = 'Write the performance report for the last 30 days.';
+const onWriteSent = jest.fn();
+
+const renderChat = (write = false) =>
   render(
     <PerformanceChat
-      report={report(followUps)}
+      report={report}
       integrationId="channel-1"
       days={30}
       timezone="America/New_York"
+      write={write}
+      onWriteSent={onWriteSent}
     />
   );
 
@@ -140,7 +136,7 @@ describe('PerformanceChat', () => {
   });
 
   it("opens the report's own thread on the agent endpoint with the page context", () => {
-    renderChat(['Change the Funny pipeline to post once a day']);
+    renderChat();
 
     expect(kitProps.runtimeUrl).toBe('https://api.example/copilot/agent');
     expect(kitProps.agent).toBe('postiz');
@@ -152,85 +148,78 @@ describe('PerformanceChat', () => {
         timezone: 'America/New_York',
       },
     });
-    expect(loadMessages).toHaveBeenCalledWith({
-      id: '0b0f6a9c-1111-5222-a333-444455556666',
+    expect(loadProps.id).toBe('0b0f6a9c-1111-5222-a333-444455556666');
+  });
+
+  it('puts nothing of its own into the conversation', () => {
+    renderChat();
+
+    expect(chatProps.labels.initial).toBeUndefined();
+  });
+
+  it('asks the assistant to write a report the user just asked for, once the thread is loaded', () => {
+    renderChat(true);
+    expect(appendMessage).not.toHaveBeenCalled();
+
+    act(() => loadProps.onLoaded());
+
+    expect(appendMessage).toHaveBeenCalledTimes(1);
+    expect(appendMessage.mock.calls[0][0]).toMatchObject({
+      role: 'user',
+      content: writePrompt,
     });
+    expect(onWriteSent).toHaveBeenCalledTimes(1);
+
+    act(() => loadProps.onLoaded());
+    expect(appendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the conversation with the report as the first message', () => {
+  it('does not ask for a report that is only being read', () => {
     renderChat();
-    const first = { id: chatProps.labels.initial, role: 'assistant' };
-    const { getByTestId, queryByTestId } = render(
-      <chatProps.AssistantMessage
-        isLoading={false}
-        isGenerating={false}
-        message={{ ...first, content: first.id }}
-      />
-    );
+    act(() => loadProps.onLoaded());
 
-    expect(getByTestId('report-message').textContent).toBe('READY: Post less.');
-    expect(queryByTestId('assistant-message')).toBeNull();
+    expect(appendMessage).not.toHaveBeenCalled();
+    expect(onWriteSent).not.toHaveBeenCalled();
   });
 
-  it('says in that first message that a report is still being written', () => {
-    render(
-      <PerformanceChat
-        report={{ ...report(), status: 'PENDING', report: null }}
-        integrationId="channel-1"
-        days={30}
-        timezone="America/New_York"
-      />
-    );
-    const { getByTestId } = render(
-      <chatProps.AssistantMessage
-        isLoading={false}
-        isGenerating={false}
-        message={{
-          id: chatProps.labels.initial,
-          role: 'assistant',
-          content: chatProps.labels.initial,
-        }}
-      />
-    );
+  it('does not ask again in a thread that already has messages', () => {
+    messages = [
+      { role: 'user', content: writePrompt },
+      { role: 'assistant', content: 'Post less.' },
+    ];
+    renderChat(true);
+    act(() => loadProps.onLoaded());
 
-    expect(getByTestId('report-message').textContent).toBe('PENDING: ');
+    expect(appendMessage).not.toHaveBeenCalled();
+    expect(onWriteSent).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers to write the report in a thread that is still empty', () => {
+    renderChat();
     expect(chatProps.suggestions).toEqual([]);
-  });
 
-  it("starts with the report's follow-up prompts", () => {
-    renderChat(['Change the Funny pipeline to post once a day']);
+    act(() => loadProps.onLoaded());
 
     expect(chatProps.suggestions).toEqual([
-      {
-        title: 'Change the Funny pipeline to post once a day',
-        message: 'Change the Funny pipeline to post once a day',
-      },
-    ]);
-  });
-
-  it('makes prompts from the changes of a report written before follow-ups', () => {
-    renderChat();
-
-    expect(chatProps.suggestions).toEqual([
-      {
-        title: 'How do I do this: Post less on Funny',
-        message: 'How do I do this: Post less on Funny',
-      },
+      { title: writePrompt, message: writePrompt },
     ]);
   });
 
   it("shows the prompts from the assistant's last answer", () => {
     messages = [
-      { role: 'user', content: 'How?' },
+      { role: 'user', content: writePrompt },
       {
         role: 'assistant',
-        content: 'Shall I change it?\n[follow-ups]\n- Yes, change it',
+        content: '**Post less.**\n[follow-ups]\n- Change the Funny pipeline',
       },
     ];
-    renderChat(['Change the Funny pipeline to post once a day']);
+    renderChat();
 
     expect(chatProps.suggestions).toEqual([
-      { title: 'Yes, change it', message: 'Yes, change it' },
+      {
+        title: 'Change the Funny pipeline',
+        message: 'Change the Funny pipeline',
+      },
     ]);
   });
 
@@ -263,7 +252,7 @@ describe('PerformanceChat', () => {
 
   it('always passes a list, so CopilotKit makes no suggestions of its own', () => {
     messages = [{ role: 'user', content: 'How?' }];
-    renderChat(['Change the Funny pipeline to post once a day']);
+    renderChat();
 
     expect(chatProps.suggestions).toEqual([]);
   });

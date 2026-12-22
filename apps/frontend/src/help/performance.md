@@ -43,23 +43,23 @@ A post that fits two kinds is counted once, in this order: quote post, video, im
 
 ## The written report
 
-**What to change** is a report written by AI from the numbers on the page, a sample of your posts, the channel's strategy and its attached [Docs](/help/docs).
+**What to change** is a chat with the Post++ assistant. The assistant writes the report there, as a message, from the numbers on the page, a sample of your posts and the channel's strategy.
 
-1. Click **Write the report**. It takes about a minute. The report arrives as the assistant's first message in the chat on that card.
+1. Click **Write the report**. The page asks the assistant for the report, and it is written into the chat while you watch. It takes about a minute.
 2. Read **What the numbers say**, then **What to change, in order**. Each change names the numbers behind it.
-3. **What this cannot show** lists what the numbers leave out.
+3. The last line says when the report was written and by which model.
 
-A report is written only when you click the button. You can write one for each period (7, 30 and 90 days), and a new one after the next daily collection brings new numbers. Until then the button stays off.
+A report is started only when you click the button. You can write one for each period (7, 30 and 90 days), and a new one after the next daily collection brings new numbers. Until then the button stays off.
 
 ## Ask about the report
 
-The report is the first message of a chat with the Post++ assistant, so you ask about it right under it, in the same conversation. The assistant has read the report, the numbers behind it and the sample of posts, so you can ask what a finding means, which posts did worst, or how to carry out a change.
+The assistant that wrote the report is the one you talk to, in the same conversation. It has the numbers behind the report and the sample of posts, so you can ask what a finding means, which posts did worst, or how to carry out a change.
 
-- **Prompt buttons.** The chat starts with a few prompts that come from the report's changes. After each answer the assistant offers new ones that follow from what it just said. Click one to send it, or type your own.
+- **Prompt buttons.** After the report, and after each answer, the assistant offers a few prompts that follow from what it just said. Click one to send it, or type your own.
 - **Schedule changes.** The assistant can change a [Pipeline's weekly schedule](/help/pipelines#weekly-schedule), for example to post less or at other times. It first shows the schedule now and the one it proposes, in the Pipeline's timezone, and changes it only after you agree. Posts a slot has already picked up, about a day ahead, keep their old time.
 - **One conversation per report.** The conversation is saved with its report and is there when you come back. A new report starts a new conversation. These conversations also appear under **Threads** on the [Agent](/help/agent#threads) page.
 
-Each message you send is answered by an AI model. Nothing is sent until you send a message or click a prompt.
+The report and each answer are written by an AI model. Nothing is sent until you click **Write the report**, send a message or click a prompt.
 
 ## Limits
 

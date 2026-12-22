@@ -100,19 +100,14 @@ const createHarness = () => {
   const documents = {
     listAttachedDocumentsForIntegration: jest.fn().mockResolvedValue([]),
   };
-  const start = jest.fn().mockResolvedValue({});
-  const temporal = {
-    client: { getRawClient: () => ({ workflow: { start } }) },
-  };
   const service = new ChannelPerformanceService(
     repository as any,
     interactions as any,
     manager as any,
     openai as any,
-    documents as any,
-    temporal as any
+    documents as any
   );
-  return { service, repository, interactions, manager, openai, start };
+  return { service, repository, interactions, manager, openai, documents };
 };
 
 const load = async (
@@ -449,7 +444,7 @@ describe('ChannelPerformanceService', () => {
         model: 'gpt-5.2',
         snapshotAt,
         createdAt: new Date(),
-        report: { headline: 'Post less.' },
+        report: null,
       });
 
       const first = await harness.service.getReport('org', 'integration', 30);
@@ -461,7 +456,7 @@ describe('ChannelPerformanceService', () => {
       expect(second.report?.threadId).toBe(first.report?.threadId);
     });
 
-    it('gives the chat agent the report and what it was written from, without the documents', async () => {
+    it('gives the chat agent what a report is written from, without the documents', async () => {
       const harness = createHarness();
       harness.repository.getLatestPerformanceReport.mockResolvedValue({
         id: 'report',
@@ -469,32 +464,46 @@ describe('ChannelPerformanceService', () => {
         windowDays: 30,
         model: 'gpt-5.2',
         snapshotAt,
-        createdAt: new Date('2026-12-21T07:00:00.000Z'),
-        report: { headline: 'Post less.', changes: [] },
+        createdAt: new Date('2026-12-22T17:21:55.000Z'),
+        report: null,
         input: {
           channel: { name: 'Sean', provider: 'x' },
-          strategy: { id: 'grow_audience', directives: ['Reply first.'] },
+          strategy: {
+            id: 'grow_audience',
+            version: 1,
+            summary: 'Grow the audience.',
+            directives: ['Reply first.'],
+          },
           channelDocuments: [{ name: 'BRAND.md', content: 'Long text' }],
+          timezone: 'America/New_York',
           numbers: { summary: { posts: 2 } },
           posts: [{ id: 'a', likes: 10 }],
         },
       });
 
       await expect(
-        harness.service.getReportForAgent('org', 'integration', 30)
+        harness.service.getReportForAgent(
+          'org',
+          'integration',
+          30,
+          new Date('2026-12-22T17:22:00.000Z')
+        )
       ).resolves.toEqual({
         channel: { id: 'integration', name: 'Sean' },
         days: 30,
         status: 'READY',
         report: {
           id: 'report',
-          writtenAt: '2026-12-21T07:00:00.000Z',
+          startedAt: '2026-12-22T17:21:55.000Z',
           numbersCollectedAt: '2026-12-21T06:00:00.000Z',
-          headline: 'Post less.',
-          changes: [],
+          // The line the agent ends the report with: now, in the user's time.
+          writtenLine: 'Written Dec 22, 2026 12:22 PM · gpt-5.2',
         },
         basis: {
           channel: { name: 'Sean', provider: 'x' },
+          // Without the directives, which are instructions for other agents.
+          strategy: { id: 'grow_audience', summary: 'Grow the audience.' },
+          timezone: 'America/New_York',
           numbers: { summary: { posts: 2 } },
           posts: [{ id: 'a', likes: 10 }],
         },
@@ -563,7 +572,51 @@ describe('ChannelPerformanceService', () => {
         )
       ).rejects.toBeInstanceOf(ConflictException);
       expect(harness.repository.createPerformanceReport).not.toHaveBeenCalled();
-      expect(harness.start).not.toHaveBeenCalled();
+    });
+
+    it('lets a report written outside the chat be replaced on the same numbers', async () => {
+      const harness = createHarness();
+      harness.repository.countPerformancePosts.mockResolvedValue(5);
+      harness.repository.getSyncState.mockResolvedValue({
+        lastSuccessfulSnapshotAt: snapshotAt,
+      });
+      const old = {
+        id: 'old-report',
+        status: 'READY',
+        windowDays: 30,
+        model: 'gpt-5.2',
+        snapshotAt,
+        createdAt: now,
+        report: { headline: 'Post less.' },
+      };
+      harness.repository.getLatestPerformanceReport.mockResolvedValue(old);
+      harness.repository.createPerformanceReport.mockImplementation(
+        async (data) => ({
+          id: 'new-report',
+          createdAt: now,
+          report: null,
+          error: null,
+          ...data,
+        })
+      );
+
+      // It is not in its chat thread, so the page and the agent see no report.
+      await expect(
+        harness.service.getReport('org', 'integration', 30)
+      ).resolves.toEqual({ report: null });
+      await expect(
+        harness.service.getReportForAgent('org', 'integration', 30)
+      ).resolves.toMatchObject({ status: 'NONE', report: null, basis: null });
+
+      const result = await harness.service.requestReport(
+        'org',
+        'user',
+        'integration',
+        30,
+        'UTC',
+        now
+      );
+      expect(result.report).toMatchObject({ id: 'new-report', current: true });
     });
 
     it('refuses a report before any post is collected', async () => {
@@ -578,7 +631,7 @@ describe('ChannelPerformanceService', () => {
           now
         )
       ).rejects.toBeInstanceOf(BadRequestException);
-      expect(harness.start).not.toHaveBeenCalled();
+      expect(harness.repository.createPerformanceReport).not.toHaveBeenCalled();
     });
 
     it('returns the report already being written', async () => {
@@ -601,20 +654,23 @@ describe('ChannelPerformanceService', () => {
         now
       );
       expect(result.report.id).toBe('report');
-      expect(harness.start).not.toHaveBeenCalled();
+      expect(harness.repository.createPerformanceReport).not.toHaveBeenCalled();
     });
 
-    it('creates a pending report and starts its workflow', async () => {
+    it('starts a report with its numbers saved, for the chat agent to write', async () => {
       const harness = createHarness();
       harness.repository.countPerformancePosts.mockResolvedValue(5);
       harness.repository.getSyncState.mockResolvedValue({
         lastSuccessfulSnapshotAt: snapshotAt,
       });
+      harness.repository.getPerformancePosts.mockResolvedValue([
+        post('a', '2026-12-18T15:00:00.000Z', 10, 100),
+        post('b', '2026-12-19T15:00:00.000Z', 30, 300),
+      ]);
       harness.repository.createPerformanceReport.mockImplementation(
         async (data) => ({
           id: 'new-report',
-          status: 'PENDING',
-          createdAt: new Date(),
+          createdAt: now,
           report: null,
           error: null,
           ...data,
@@ -633,26 +689,31 @@ describe('ChannelPerformanceService', () => {
         organizationId: 'org',
         integrationId: 'integration',
         windowDays: 30,
+        status: 'READY',
         model: 'gpt-5.2',
         snapshotAt,
+        input: expect.objectContaining({
+          channel: { name: 'Sean', provider: 'x' },
+          channelDocuments: [],
+          windowDays: 30,
+          timezone: 'America/New_York',
+        }),
         requestedByUserId: 'user',
       });
-      expect(harness.start).toHaveBeenCalledWith(
-        'channelPerformanceReportWorkflowV1',
-        {
-          workflowId: 'channel-performance-report-new-report',
-          args: [
-            {
-              organizationId: 'org',
-              reportId: 'new-report',
-              timezone: 'America/New_York',
-            },
-          ],
-          taskQueue: 'main',
-          workflowExecutionTimeout: 15 * 60 * 1000,
-          typedSearchAttributes: expect.anything(),
-        }
-      );
+      const { input } =
+        harness.repository.createPerformanceReport.mock.calls[0][0];
+      expect(input.strategy.id).toBe('grow_audience');
+      expect(input.numbers.summary.posts).toBe(2);
+      expect(input.posts.map((item: { id: string }) => item.id)).toEqual([
+        'b',
+        'a',
+      ]);
+      // No AI call here: the report is written in the chat. The channel's
+      // documents are not given to the chat agent, so they are not read.
+      expect(harness.openai.generatePerformanceReport).not.toHaveBeenCalled();
+      expect(
+        harness.documents.listAttachedDocumentsForIntegration
+      ).not.toHaveBeenCalled();
       expect(ioRedis.set).toHaveBeenCalledWith(
         'performance-report-request:org:integration:30',
         '1',
@@ -662,12 +723,13 @@ describe('ChannelPerformanceService', () => {
       );
       expect(result.report).toMatchObject({
         id: 'new-report',
-        status: 'PENDING',
-        current: false,
+        status: 'READY',
+        current: true,
       });
+      expect(result.report.threadId).toMatch(/^[0-9a-f-]{36}$/);
     });
 
-    it('writes a pending report from the numbers and a sample of posts', async () => {
+    it('still writes a pending report from before the chat wrote them', async () => {
       const harness = createHarness();
       harness.repository.getPerformanceReport.mockResolvedValue({
         id: 'report',
@@ -726,7 +788,6 @@ describe('ChannelPerformanceService', () => {
         )
       ).rejects.toBeInstanceOf(HttpException);
       expect(harness.repository.createPerformanceReport).not.toHaveBeenCalled();
-      expect(harness.start).not.toHaveBeenCalled();
     });
 
     it('closes a request that never finished before starting a new one', async () => {
@@ -740,7 +801,7 @@ describe('ChannelPerformanceService', () => {
       });
       harness.repository.createPerformanceReport.mockResolvedValue({
         id: 'new-report',
-        status: 'PENDING',
+        status: 'READY',
         createdAt: now,
         windowDays: 30,
         model: 'gpt-5.2',
@@ -761,40 +822,27 @@ describe('ChannelPerformanceService', () => {
         'stuck',
         expect.any(String)
       );
-      expect(harness.start).toHaveBeenCalledTimes(1);
+      expect(harness.repository.createPerformanceReport).toHaveBeenCalledTimes(
+        1
+      );
     });
 
-    it('marks the report failed and frees the wait when it can not be started', async () => {
+    it('frees the wait when a report can not be started', async () => {
       const harness = createHarness();
       harness.repository.countPerformancePosts.mockResolvedValue(5);
-      harness.repository.createPerformanceReport.mockResolvedValue({
-        id: 'new-report',
-        status: 'PENDING',
-        createdAt: now,
-        windowDays: 30,
-        model: 'gpt-5.2',
-        snapshotAt: null,
-        report: null,
-        error: null,
-      });
-      harness.start.mockRejectedValue(new Error('temporal is down'));
-      const result = await harness.service.requestReport(
-        'org',
-        'user',
-        'integration',
-        30,
-        'UTC',
-        now
+      harness.repository.createPerformanceReport.mockRejectedValue(
+        new Error('database is down')
       );
-      expect(result.report).toMatchObject({
-        status: 'FAILED',
-        error: 'The report could not be started.',
-      });
-      expect(harness.repository.failPerformanceReport).toHaveBeenCalledWith(
-        'org',
-        'new-report',
-        'The report could not be started.'
-      );
+      await expect(
+        harness.service.requestReport(
+          'org',
+          'user',
+          'integration',
+          30,
+          'UTC',
+          now
+        )
+      ).rejects.toThrow('database is down');
       expect(ioRedis.del).toHaveBeenCalledWith(
         'performance-report-request:org:integration:30'
       );

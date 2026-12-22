@@ -64,7 +64,7 @@ AI-assisted lead generation helps teams identify high-intent prospects from audi
 
 ## Performance
 
-The Performance page reads a channel's own posts and shows what is working: posts and median results week by week, results by kind of post, pipeline, length, day and time, the top posts, how concentrated the likes are, and who the replies go to. An AI-written report, made only on request, turns those numbers into an ordered list of changes. The report opens a chat with the assistant as its first message, and that chat answers follow-up questions from the same numbers, offers prompts that follow from its recommendations, and can change a pipeline's weekly schedule after the user agrees. It is available for X channels.
+The Performance page reads a channel's own posts and shows what is working: posts and median results week by week, results by kind of post, pipeline, length, day and time, the top posts, how concentrated the likes are, and who the replies go to. On request, the assistant writes a report into a chat on the page that turns those numbers into an ordered list of changes. The same assistant then answers follow-up questions from the same numbers, offers prompts that follow from its recommendations, and can change a pipeline's weekly schedule after the user agrees. It is available for X channels.
 
 ## Channel Interaction Tracking
 

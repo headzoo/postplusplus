@@ -55,7 +55,6 @@ import {
   PerformancePeople,
   PerformancePeriods,
   PerformanceReportCard,
-  PerformanceReportMessage,
   PerformanceSummary,
   PerformanceTopPosts,
 } from '@gitroom/frontend/components/performance/performance.sections';
@@ -224,52 +223,38 @@ describe('Performance sections', () => {
   describe('report', () => {
     const report: PerformanceReport = {
       id: 'report',
+      threadId: '0b0f6a9c-1111-5222-a333-444455556666',
       status: 'READY',
       windowDays: 30,
       model: 'gpt-5.2',
       snapshotAt: '2026-12-21T06:00:00.000Z',
       createdAt: '2026-12-21T12:00:00.000Z',
       current: true,
-      report: {
-        headline: 'You are posting more and reaching the same people.',
-        findings: [{ title: 'Volume', detail: 'Posts doubled.' }],
-        changes: [
-          {
-            title: 'Post less',
-            detail: 'Three or four a day.',
-            evidence: 'Median likes fell from 15 to 10.',
-          },
-        ],
-        limits: ['One collection a day.'],
-      },
       error: null,
     };
 
-    it('offers to write a report when there is none', () => {
-      const onRequest = jest.fn();
+    const card = (shown: PerformanceReport | null, onRequest = jest.fn()) =>
       render(
         <PerformanceReportCard
-          report={null}
+          report={shown}
           loading={false}
           requesting={false}
           onRequest={onRequest}
-        />
-      );
-      fireEvent.click(screen.getByRole('button', { name: 'Write the report' }));
-      expect(onRequest).toHaveBeenCalledTimes(1);
-    });
-
-    it('holds the button of a written report until new numbers come', () => {
-      render(
-        <PerformanceReportCard
-          report={report}
-          loading={false}
-          requesting={false}
-          onRequest={jest.fn()}
         >
           <div>the chat</div>
         </PerformanceReportCard>
       );
+
+    it('offers to write a report when there is none, with no chat', () => {
+      const onRequest = jest.fn();
+      card(null, onRequest);
+      fireEvent.click(screen.getByRole('button', { name: 'Write the report' }));
+      expect(onRequest).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('the chat')).toBeNull();
+    });
+
+    it('shows the chat of a report and holds the button until new numbers come', () => {
+      card(report);
       expect(screen.getByText('the chat')).toBeTruthy();
       expect(
         (
@@ -280,52 +265,36 @@ describe('Performance sections', () => {
       ).toBe(true);
     });
 
-    it('leaves the report itself to the chat', () => {
-      render(
-        <PerformanceReportCard
-          report={report}
-          loading={false}
-          requesting={false}
-          onRequest={jest.fn()}
-        />
-      );
+    it('says nothing about the report around the chat', () => {
+      const { container } = card({ ...report, current: false });
+      expect(container.querySelectorAll('p').length).toBe(0);
       expect(
-        screen.queryByText('You are posting more and reaching the same people.')
-      ).toBeNull();
+        (
+          screen.getByRole('button', {
+            name: 'Write a new report',
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false);
     });
 
-    it('shows no button while a report is being written', () => {
-      render(
-        <PerformanceReportCard
-          report={{
-            ...report,
-            status: 'PENDING',
-            report: null,
-            current: false,
-          }}
-          loading={false}
-          requesting={false}
-          onRequest={jest.fn()}
-        />
-      );
+    it('shows that an older report is still being written, with no chat or button', () => {
+      card({ ...report, status: 'PENDING', current: false });
+      expect(
+        screen.getByText('Writing the report. This takes about a minute.')
+      ).toBeTruthy();
+      expect(screen.queryByText('the chat')).toBeNull();
       expect(screen.queryByRole('button')).toBeNull();
     });
 
-    it('lets you try again after a report failed', () => {
-      render(
-        <PerformanceReportCard
-          report={{
-            ...report,
-            status: 'FAILED',
-            report: null,
-            current: false,
-            error: 'quota exceeded',
-          }}
-          loading={false}
-          requesting={false}
-          onRequest={jest.fn()}
-        />
-      );
+    it('shows why a report failed and lets you try again', () => {
+      card({
+        ...report,
+        status: 'FAILED',
+        current: false,
+        error: 'quota exceeded',
+      });
+      expect(screen.getByText('quota exceeded')).toBeTruthy();
+      expect(screen.queryByText('the chat')).toBeNull();
       expect(
         (
           screen.getByRole('button', {
@@ -333,41 +302,6 @@ describe('Performance sections', () => {
           }) as HTMLButtonElement
         ).disabled
       ).toBe(false);
-    });
-
-    it('shows a written report', () => {
-      render(<PerformanceReportMessage report={report} />);
-      expect(
-        screen.getByText('You are posting more and reaching the same people.')
-      ).toBeTruthy();
-      expect(screen.getByText('Post less')).toBeTruthy();
-      expect(screen.getByText('Median likes fell from 15 to 10.')).toBeTruthy();
-      expect(screen.getByText('One collection a day.')).toBeTruthy();
-    });
-
-    it('says that a report is being written', () => {
-      render(
-        <PerformanceReportMessage
-          report={{ ...report, status: 'PENDING', report: null }}
-        />
-      );
-      expect(
-        screen.getByText('Writing the report. This takes about a minute.')
-      ).toBeTruthy();
-    });
-
-    it('says why a report failed', () => {
-      render(
-        <PerformanceReportMessage
-          report={{
-            ...report,
-            status: 'FAILED',
-            report: null,
-            error: 'quota exceeded',
-          }}
-        />
-      );
-      expect(screen.getByText('quota exceeded')).toBeTruthy();
     });
   });
 });

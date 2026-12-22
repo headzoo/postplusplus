@@ -609,97 +609,8 @@ export const PerformancePeople: FC<{ performance: ChannelPerformance }> = ({
 };
 
 /**
- * The written report, shown as the assistant's first message in the report's
- * chat. While it is being written, or when that failed, the message says so.
- */
-export const PerformanceReportMessage: FC<{ report: PerformanceReport }> = ({
-  report,
-}) => {
-  const t = useT();
-  const content = report.status === 'READY' ? report.report : null;
-  return (
-    <>
-      {report.status === 'PENDING' && (
-        <p className="text-[14px] text-newTableText">
-          {t(
-            'performance_report_pending',
-            'Writing the report. This takes about a minute.'
-          )}
-        </p>
-      )}
-      {report.status === 'FAILED' && (
-        <p className="text-[14px] text-red-500">
-          {report.error ||
-            t('performance_report_failed', 'The report could not be written.')}
-        </p>
-      )}
-      {content && (
-        <div className="flex flex-col gap-[16px]">
-          <p className="text-[16px] font-[500]">{content.headline}</p>
-          {!!content.findings.length && (
-            <div className="flex flex-col gap-[8px]">
-              <h4 className="text-[13px] font-[600] uppercase tracking-wide text-newTableText">
-                {t('performance_report_findings', 'What the numbers say')}
-              </h4>
-              <ul className="flex flex-col gap-[8px]">
-                {content.findings.map((finding, index) => (
-                  <li key={index} className="text-[14px]">
-                    <span className="font-[600]">{finding.title}.</span>{' '}
-                    {finding.detail}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {!!content.changes.length && (
-            <div className="flex flex-col gap-[8px]">
-              <h4 className="text-[13px] font-[600] uppercase tracking-wide text-newTableText">
-                {t('performance_report_changes', 'What to change, in order')}
-              </h4>
-              <ol className="flex flex-col gap-[10px]">
-                {content.changes.map((change, index) => (
-                  <li key={index} className="flex gap-[10px] text-[14px]">
-                    <span className="shrink-0 font-[600]">{index + 1}.</span>
-                    <div className="flex flex-col gap-[2px]">
-                      <span className="font-[600]">{change.title}</span>
-                      <span>{change.detail}</span>
-                      <span className="text-[13px] text-newTableText">
-                        {change.evidence}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-          {!!content.limits.length && (
-            <div className="flex flex-col gap-[6px]">
-              <h4 className="text-[13px] font-[600] uppercase tracking-wide text-newTableText">
-                {t('performance_report_limits', 'What this cannot show')}
-              </h4>
-              <ul className="flex flex-col gap-[4px]">
-                {content.limits.map((limit, index) => (
-                  <li key={index} className="text-[13px] text-newTableText">
-                    {limit}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <p className="text-[12px] text-newTableText">
-            {t('performance_report_written', 'Written')}{' '}
-            {newDayjs(report.createdAt).format('MMM D, YYYY h:mm A')} ·{' '}
-            {report.model}
-          </p>
-        </div>
-      )}
-    </>
-  );
-};
-
-/**
- * The card around a report. The report itself is read in its chat, which is
- * passed in as children; the card adds the button that writes one.
+ * The card of a report. The report is written by the assistant in its chat,
+ * which is passed in as children; the card adds the button that starts one.
  */
 export const PerformanceReportCard: FC<{
   report: PerformanceReport | null | undefined;
@@ -710,16 +621,24 @@ export const PerformanceReportCard: FC<{
 }> = ({ report, loading, requesting, onRequest, children }) => {
   const t = useT();
   const pending = report?.status === 'PENDING';
-  const written = report?.status === 'READY' && !!report.report;
+  const ready = report?.status === 'READY';
   return (
-    <PerformanceCard
-      title={t('performance_what_to_change', 'What to change')}
-      description={t(
-        'performance_report_description',
-        'A written review of these numbers and your posts, made by an AI model when you ask for it.'
+    <PerformanceCard title={t('performance_what_to_change', 'What to change')}>
+      {pending && (
+        <p className="text-[14px] text-newTableText">
+          {t(
+            'performance_report_pending',
+            'Writing the report. This takes about a minute.'
+          )}
+        </p>
       )}
-    >
-      {children}
+      {report?.status === 'FAILED' && (
+        <p className="text-[14px] text-red-500">
+          {report.error ||
+            t('performance_report_failed', 'The report could not be written.')}
+        </p>
+      )}
+      {ready && children}
       {!loading && !pending && (
         <div className="flex flex-wrap items-center gap-[12px]">
           <Button
@@ -727,7 +646,7 @@ export const PerformanceReportCard: FC<{
             loading={requesting}
             disabled={requesting || !!report?.current}
           >
-            {written
+            {ready
               ? t('performance_report_again', 'Write a new report')
               : t('performance_report_write', 'Write the report')}
           </Button>

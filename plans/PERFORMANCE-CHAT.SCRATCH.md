@@ -90,14 +90,22 @@ New tools in `libraries/nestjs-libraries/src/chat/tools/`, in the shape of `pipe
 - `reportId` was sent to the agent and never used. Removed.
 - `LoadMessages` no longer breaks when the thread list answers with an error.
 
-## Changed on 2026-12-22: the report is in the chat
+## Changed on 2026-12-22: the chat agent writes the report
 
-Sean wanted the report inside the agent chat, not above it. The first assumption above ("the chat sits under it") was wrong.
+Sean wanted the report written into the chat by the agent he then talks to, in the agent's normal formatting, not a report drawn by the page above or inside the chat. This replaces the first assumption above ("the report stays as it is").
 
-- The "What to change" card is now the chat. The written report is the assistant's first message (`PerformanceReportMessage` in `performance.sections.tsx`, placed through CopilotChat's `initial` label in `performance.chat.tsx`). "Writing the report" and a failure are shown in that same message, so the chat is there as soon as a report is asked for.
-- The chat no longer has a fixed height with its own scroll. It grows with its messages and the page scrolls (`.agent--inline` in `global.scss`), so the report reads from the top.
-- The report is drawn by the page. It is not saved as a message in the thread, so the same thread opened on the Agent page shows the conversation without the report, and the agent still reads the report through `getChannelPerformanceReport`.
-- The agent's instructions say the report is the first message of the chat and the button is under it.
+- **Write the report** now only starts a report: `requestReport` saves the numbers and sample posts (`input`) on a `READY` row and gives back its thread. No workflow is started and no AI call is made there.
+- The page then sends "Write the performance report for the last N days." into that thread for the user (`performance.chat.tsx`), and the `postiz` agent answers with the report. `renderPerformancePageGuidance` holds how to write it: the main point, "What the numbers say", "What to change, in order", then the `Written <date> · <model>` line that `getChannelPerformanceReport` gives it. No "What this cannot show" part.
+- The report is a saved message of the thread, so it comes back on reload and shows on the Agent page too.
+- An empty thread (the write never ran or failed) offers the same request as a prompt button.
+- The chat has a fixed height and scrolls. The two descriptions on the card are gone.
+- `getChannelPerformanceReport` returns the basis only, with a summary of the channel's strategy and without its directives or the attached documents. The `Written` line it gives carries the time of the call, in the user's timezone.
+- Reports written the old way are not in their threads, so the page and the agent treat them as no report and a new one can be written at once. `generateReport`, the report workflow and `OpenaiService.generatePerformanceReport` are no longer started by anything and stay only for a report that was pending at deploy.
+- `PERFORMANCE_REPORT_MODEL` is gone: the report's model is the agent's.
+
+### Open: saved threads repeat and lose messages (all agent chats)
+
+Found in review, by running the installed Mastra packages with a mock model. CopilotKit sends the whole conversation on every turn, the `@ag-ui/mastra` adapter passes it on without message ids, and Mastra saves it again each time. `GET /copilot/:thread/list` returns only the last 10 saved messages. So after one follow-up a reload shows the first exchange twice, and after about five the report is no longer among the messages a reload brings back. The Agent page has the same fault. Not fixed here: it is in the plumbing every agent chat shares and needs a running backend to test.
 
 ## What could not be checked on this machine
 

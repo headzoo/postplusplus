@@ -701,8 +701,10 @@ export class ChannelAnalyticsRepository {
     organizationId: string;
     integrationId: string;
     windowDays: number;
+    status?: ChannelPerformanceReportStatus;
     model: string;
     snapshotAt: Date | null;
+    input?: Prisma.InputJsonValue;
     requestedByUserId: string;
   }) {
     return this._analytics.model.channelPerformanceReport.create({ data });

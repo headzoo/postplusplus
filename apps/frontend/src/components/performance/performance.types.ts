@@ -98,15 +98,6 @@ export type ChannelPerformanceResponse =
   | ChannelPerformance
   | { available: false; integrationId: string; days: PerformanceWindowDays };
 
-export type PerformanceReportContent = {
-  headline: string;
-  findings: Array<{ title: string; detail: string }>;
-  changes: Array<{ title: string; detail: string; evidence: string }>;
-  limits: string[];
-  // Missing on reports written before the chat was added.
-  followUps?: string[];
-};
-
 export type PerformanceReport = {
   id: string;
   threadId: string;
@@ -116,7 +107,6 @@ export type PerformanceReport = {
   snapshotAt: string | null;
   createdAt: string;
   current: boolean;
-  report: PerformanceReportContent | null;
   error: string | null;
 };
 

@@ -13,9 +13,6 @@ import {
   Prisma,
 } from '@prisma/client';
 import { createHash } from 'crypto';
-import { TemporalService } from 'nestjs-temporal-core';
-import { TypedSearchAttributes } from '@temporalio/common';
-import { organizationId as organizationIdAttribute } from '@gitroom/nestjs-libraries/temporal/temporal.search.attribute';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import dayjs from 'dayjs';
 import timezonePlugin from 'dayjs/plugin/timezone';
@@ -55,7 +52,9 @@ const REPORT_SPREAD_POSTS = 25;
 const REPORT_POST_CONTENT_LENGTH = 400;
 const REPORT_DOCUMENT_MAX_COUNT = 8;
 const REPORT_DOCUMENT_MAX_CONTENT_LENGTH = 6_000;
-const DEFAULT_REPORT_MODEL = 'gpt-5.2';
+// The chat agent writes the report (see load.tools.service.ts). Its model.
+const REPORT_MODEL = 'gpt-5.2';
+const REPORT_WRITTEN_FORMAT = 'MMM D, YYYY h:mm A';
 
 export type PerformanceWindowDays = 7 | 30 | 90;
 
@@ -168,8 +167,7 @@ export class ChannelPerformanceService {
     private _interactionRepository: ChannelInteractionRepository,
     private _integrationManager: IntegrationManager,
     private _openaiService: OpenaiService,
-    private _contextDocumentService: ContextDocumentService,
-    private _temporalService: TemporalService
+    private _contextDocumentService: ContextDocumentService
   ) {}
 
   getChannels() {
@@ -210,7 +208,7 @@ export class ChannelPerformanceService {
       ),
       this._repository.getSyncState(organizationId, integrationId),
     ]);
-    if (!report) {
+    if (!report || this.writtenOutsideChat(report)) {
       return { report: null };
     }
     return {
@@ -219,13 +217,14 @@ export class ChannelPerformanceService {
   }
 
   /**
-   * The latest written report for the chat agent, with the numbers and
-   * sample posts it was written from, so answers rest on the same facts.
+   * What the chat agent writes a report from, and answers questions about it
+   * from: the numbers and sample posts saved when the report was started.
    */
   async getReportForAgent(
     organizationId: string,
     integrationId: string,
-    days: number
+    days: number,
+    now = new Date()
   ) {
     this.validateWindow(days);
     const channel = await this.getSupportedChannel(
@@ -237,36 +236,59 @@ export class ChannelPerformanceService {
       integrationId,
       days
     );
-    if (report?.status !== ChannelPerformanceReportStatus.READY) {
+    if (
+      report?.status !== ChannelPerformanceReportStatus.READY ||
+      this.writtenOutsideChat(report)
+    ) {
       return {
         channel: { id: channel.id, name: channel.name },
         days,
-        status: report && !this.reportTimedOut(report) ? report.status : 'NONE',
+        status:
+          report &&
+          !this.writtenOutsideChat(report) &&
+          !this.reportTimedOut(report, now)
+            ? report.status
+            : 'NONE',
         report: null,
         basis: null,
       };
     }
-    // The strategy and documents were instructions for the report's writer,
-    // and the documents are long. The agent has its own, so leave them out.
     const {
       channelDocuments: _documents,
-      strategy: _strategy,
+      strategy,
       ...basis
     } = (report.input || {}) as Record<string, unknown>;
+    // What the channel is trying to do. The directives are instructions for
+    // other agents, so they stay out.
+    const { id: strategyId, summary } = (strategy || {}) as Record<
+      string,
+      unknown
+    >;
+    const timezone =
+      typeof basis.timezone === 'string' ? basis.timezone : 'UTC';
     return {
       channel: { id: channel.id, name: channel.name },
       days,
       status: report.status,
       report: {
         id: report.id,
-        writtenAt: report.createdAt.toISOString(),
+        startedAt: report.createdAt.toISOString(),
         numbersCollectedAt: report.snapshotAt?.toISOString() || null,
-        ...((report.report || {}) as Record<string, unknown>),
+        // The agent ends a report with this line, so it says when the agent
+        // wrote it, in the time of the user who asked for it.
+        writtenLine: `Written ${this.localTime(now, timezone).format(
+          REPORT_WRITTEN_FORMAT
+        )} · ${report.model}`,
       },
-      basis,
+      basis: { ...basis, strategy: { id: strategyId, summary } },
     };
   }
 
+  /**
+   * Starts a report: saves the numbers and sample posts it is written from
+   * and gives back its chat thread. The chat agent writes the report there,
+   * as a message, when the page asks it to.
+   */
   async requestReport(
     organizationId: string,
     userId: string,
@@ -306,14 +328,15 @@ export class ChannelPerformanceService {
     }
     if (
       latest?.status === ChannelPerformanceReportStatus.READY &&
+      !this.writtenOutsideChat(latest) &&
       latest.snapshotAt?.getTime() === snapshotAt?.getTime()
     ) {
       throw new ConflictException(
         'This report already uses the latest numbers. A new one can be made after the next collection.'
       );
     }
-    // One paid report at a time for a channel and period, however many
-    // requests arrive together.
+    // One report at a time for a channel and period, however many requests
+    // arrive together.
     const requestKey = `performance-report-request:${organizationId}:${integrationId}:${days}`;
     const reserved = await ioRedis.set(
       requestKey,
@@ -328,62 +351,46 @@ export class ChannelPerformanceService {
         429
       );
     }
-    const report = await this._repository.createPerformanceReport({
-      organizationId,
-      integrationId,
-      windowDays: days,
-      model: process.env.PERFORMANCE_REPORT_MODEL || DEFAULT_REPORT_MODEL,
-      snapshotAt,
-      requestedByUserId: userId,
-    });
     try {
-      const started = await this._temporalService.client
-        .getRawClient()
-        ?.workflow.start('channelPerformanceReportWorkflowV1', {
-          workflowId: `channel-performance-report-${report.id}`,
-          args: [{ organizationId, reportId: report.id, timezone }],
-          taskQueue: 'main',
-          workflowExecutionTimeout: REPORT_PENDING_TIMEOUT_MS,
-          typedSearchAttributes: new TypedSearchAttributes([
-            {
-              key: organizationIdAttribute,
-              value: organizationId,
-            },
-          ]),
-        });
-      if (!started) {
-        throw new Error('Workflow client is unavailable');
-      }
-    } catch (error) {
-      this._logger.warn(
-        `Performance report ${report.id} could not be started: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      await this._repository.failPerformanceReport(
+      const loaded = await this.loadPerformance(
         organizationId,
-        report.id,
-        'The report could not be started.'
+        integrationId,
+        days,
+        timezone,
+        now
       );
-      // Nothing was paid for, so the next request need not wait.
+      if (!loaded) {
+        throw new BadRequestException(
+          'Performance is unavailable for this channel.'
+        );
+      }
+      // The chat agent is not given the channel's documents (see
+      // getReportForAgent), so they are not read or saved here.
+      const input = await this.buildReportInput(organizationId, loaded, false);
+      const report = await this._repository.createPerformanceReport({
+        organizationId,
+        integrationId,
+        windowDays: days,
+        status: ChannelPerformanceReportStatus.READY,
+        model: REPORT_MODEL,
+        snapshotAt,
+        input: input as unknown as Prisma.InputJsonValue,
+        requestedByUserId: userId,
+      });
+      return { report: this.formatReport(report, snapshotAt) };
+    } catch (error) {
+      // Nothing was started, so the next request need not wait.
       await ioRedis.del(requestKey);
-      return {
-        report: this.formatReport(
-          {
-            ...report,
-            status: ChannelPerformanceReportStatus.FAILED,
-            error: 'The report could not be started.',
-          },
-          snapshotAt
-        ),
-      };
+      throw error;
     }
-    return { report: this.formatReport(report, snapshotAt) };
   }
 
   /**
-   * Writes a pending report. Failures are stored on the report and never
-   * thrown, so a retry can not pay for the same report twice.
+   * Writes a pending report in one AI call, outside the chat. Nothing starts
+   * these any more (the chat agent writes reports now); this is kept for the
+   * workflow of a report that was requested before that change. Failures are
+   * stored on the report and never thrown, so a retry can not pay for the
+   * same report twice.
    */
   async generateReport(
     organizationId: string,
@@ -725,28 +732,31 @@ export class ChannelPerformanceService {
     organizationId: string,
     loaded: NonNullable<
       Awaited<ReturnType<ChannelPerformanceService['loadPerformance']>>
-    >
+    >,
+    withDocuments = true
   ): Promise<PerformanceReportInput> {
     const { performance, posts, channel } = loaded;
     const strategy = resolveChannelStrategy(channel.strategyId);
     let documents: Array<{ name: string; content: string }> = [];
     try {
-      documents = (
-        await this._contextDocumentService.listAttachedDocumentsForIntegration(
-          organizationId,
-          channel.id
-        )
-      )
-        .filter((document) => !parseSkillFilename(document.name))
-        .sort((left, right) => left.name.localeCompare(right.name))
-        .slice(0, REPORT_DOCUMENT_MAX_COUNT)
-        .map((document) => ({
-          name: document.name,
-          content: document.content.slice(
-            0,
-            REPORT_DOCUMENT_MAX_CONTENT_LENGTH
-          ),
-        }));
+      documents = !withDocuments
+        ? []
+        : (
+            await this._contextDocumentService.listAttachedDocumentsForIntegration(
+              organizationId,
+              channel.id
+            )
+          )
+            .filter((document) => !parseSkillFilename(document.name))
+            .sort((left, right) => left.name.localeCompare(right.name))
+            .slice(0, REPORT_DOCUMENT_MAX_COUNT)
+            .map((document) => ({
+              name: document.name,
+              content: document.content.slice(
+                0,
+                REPORT_DOCUMENT_MAX_CONTENT_LENGTH
+              ),
+            }));
     } catch (error) {
       this._logger.warn(
         `Performance report documents unavailable for ${channel.id}: ${
@@ -990,16 +1000,26 @@ export class ChannelPerformanceService {
       current:
         report.status === ChannelPerformanceReportStatus.READY &&
         report.snapshotAt?.getTime() === lastSnapshotAt?.getTime(),
-      report:
-        report.status === ChannelPerformanceReportStatus.READY
-          ? report.report
-          : null,
       error: timedOut
         ? REPORT_TIMED_OUT_MESSAGE
         : report.status === ChannelPerformanceReportStatus.FAILED
         ? report.error
         : null,
     };
+  }
+
+  /**
+   * A report from before the chat agent wrote them: written in one AI call
+   * and saved here, never in its chat thread. The page and the agent treat
+   * it as no report, so a new one can be written at once.
+   */
+  private writtenOutsideChat(report: {
+    status: ChannelPerformanceReportStatus;
+    report?: Prisma.JsonValue | null;
+  }) {
+    return (
+      report.status === ChannelPerformanceReportStatus.READY && !!report.report
+    );
   }
 
   /**

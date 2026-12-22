@@ -1,6 +1,6 @@
 'use client';
 
-import { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import ImageWithFallback from '@gitroom/react/helpers/image.with.fallback';
 import { Button } from '@gitroom/react/form/button';
@@ -91,6 +91,10 @@ export const Performance: FC = () => {
   const supported = !!selectedIntegration;
   const [collecting, setCollecting] = useState(false);
   const [pendingCollect, setPendingCollect] = useState<PendingCollect>();
+  // The report the user just asked for: its chat asks the assistant to write it.
+  const [writeReportId, setWriteReportId] = useState<string>();
+  const shown = useRef({ integrationId: selectedIntegrationId, days });
+  shown.current = { integrationId: selectedIntegrationId, days };
   const {
     data: performance,
     isLoading: performanceLoading,
@@ -157,8 +161,20 @@ export const Performance: FC = () => {
 
   const writeReport = useCallback(async () => {
     try {
+      const asked = shown.current;
       const result = await requestReport(days, timezone);
+      // The user moved to another channel or period while it was starting.
+      // The report is loaded, and offers to be written, when they come back.
+      if (
+        shown.current.integrationId !== asked.integrationId ||
+        shown.current.days !== asked.days
+      ) {
+        return;
+      }
       await mutateReport(result, { revalidate: false });
+      if (result.report?.status === 'READY') {
+        setWriteReportId(result.report.id);
+      }
     } catch (error) {
       toaster.show(
         error instanceof Error
@@ -168,6 +184,8 @@ export const Performance: FC = () => {
       );
     }
   }, [days, mutateReport, requestReport, t, timezone, toaster]);
+
+  const reportWriteSent = useCallback(() => setWriteReportId(undefined), []);
 
   const collect = useCallback(async () => {
     try {
@@ -346,6 +364,8 @@ export const Performance: FC = () => {
                     integrationId={selectedIntegrationId}
                     days={days}
                     timezone={timezone}
+                    write={writeReportId === reportData.report.id}
+                    onWriteSent={reportWriteSent}
                   />
                 )}
               </PerformanceReportCard>

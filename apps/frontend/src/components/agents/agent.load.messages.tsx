@@ -12,12 +12,19 @@ export const isNewAgentChat = (id?: string) => !id || id === 'new';
 
 /**
  * Puts a saved thread's messages back into the chat around it. Used by the
- * Agent page and by the chat under a Performance report.
+ * Agent page and by the chat of a Performance report. onLoaded is called once
+ * the saved messages are in place, so a page can wait for them before it
+ * sends a message of its own.
  */
-export const LoadMessages: FC<{ id?: string }> = ({ id }) => {
+export const LoadMessages: FC<{ id?: string; onLoaded?: () => void }> = ({
+  id,
+  onLoaded,
+}) => {
   const { messages, setMessages } = useCopilotMessagesContext();
   const fetch = useFetch();
   const currentId = useRef<string | null>(null);
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const loaded = useRef<{ id: string; messages: CopilotMessage[] } | null>(
     null
   );
@@ -37,6 +44,7 @@ export const LoadMessages: FC<{ id?: string }> = ({ id }) => {
 
     loaded.current = { id: idToSet, messages: list };
     setMessages(list);
+    onLoadedRef.current?.();
   }, []);
 
   useEffect(() => {
@@ -45,6 +53,7 @@ export const LoadMessages: FC<{ id?: string }> = ({ id }) => {
     if (isNewAgentChat(id)) {
       loaded.current = { id: resolvedId, messages: [] };
       setMessages([]);
+      onLoadedRef.current?.();
       return;
     }
     loaded.current = null;

@@ -1,13 +1,14 @@
 'use client';
 
-import { FC, useCallback, useMemo, useState } from 'react';
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CopilotChat, CopilotKitCSSProperties } from '@copilotkit/react-ui';
-import { AssistantMessageProps } from '@copilotkit/react-ui/dist/components/chat/props';
 import {
   CopilotKit,
+  useCopilotChat,
   useCopilotMessagesContext,
   type SuggestionItem,
 } from '@copilotkit/react-core';
+import { Role, TextMessage } from '@copilotkit/runtime-client-gql';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import {
@@ -15,27 +16,29 @@ import {
   splitFollowUps,
 } from '@gitroom/frontend/components/agents/agent.follow.ups';
 import { LoadMessages } from '@gitroom/frontend/components/agents/agent.load.messages';
-import { PerformanceReportMessage } from '@gitroom/frontend/components/performance/performance.sections';
 import {
   PerformanceReport,
   PerformanceWindowDays,
 } from '@gitroom/frontend/components/performance/performance.types';
-
-// CopilotChat shows its "initial" label as the assistant's first message, with
-// the label's text as the message id. The chat swaps that message for the
-// written report, so the report opens the conversation.
-const REPORT_MESSAGE_ID = 'performance-report';
 
 type PerformanceChatProps = {
   report: PerformanceReport;
   integrationId: string;
   days: PerformanceWindowDays;
   timezone: string;
+  // True right after the user asked for this report. The chat then asks the
+  // assistant to write it, once, and says so through onWriteSent.
+  write: boolean;
+  onWriteSent: () => void;
 };
 
+/**
+ * The chat of a Performance report. The assistant writes the report here, as
+ * its first answer, and the rest of the conversation is about it.
+ */
 export const PerformanceChat: FC<PerformanceChatProps> = (props) => {
   const { backendUrl } = useVariables();
-  const { report, integrationId, days, timezone } = props;
+  const { report, integrationId, days, timezone, write, onWriteSent } = props;
 
   return (
     <CopilotKit
@@ -53,31 +56,50 @@ export const PerformanceChat: FC<PerformanceChatProps> = (props) => {
         },
       }}
     >
-      <LoadMessages id={report.threadId} />
-      <PerformanceChatShell report={report} />
+      <PerformanceChatShell
+        threadId={report.threadId}
+        days={days}
+        write={write}
+        onWriteSent={onWriteSent}
+      />
     </CopilotKit>
   );
 };
 
-const PerformanceChatShell: FC<{ report: PerformanceReport }> = ({
-  report,
-}) => {
+const PerformanceChatShell: FC<{
+  threadId: string;
+  days: PerformanceWindowDays;
+  write: boolean;
+  onWriteSent: () => void;
+}> = ({ threadId, days, write, onWriteSent }) => {
   const t = useT();
   const { messages } = useCopilotMessagesContext();
+  const { appendMessage } = useCopilotChat();
+  const [loaded, setLoaded] = useState(false);
   const [inProgress, setInProgress] = useState(false);
+  const writeSent = useRef(false);
+  const onLoaded = useCallback(() => setLoaded(true), []);
+  const empty = !messages.length;
 
-  const reportFollowUps = useMemo(() => {
-    const written = report.report?.followUps || [];
-    if (written.length) {
-      return written;
+  const writePrompt = t(
+    'performance_chat_write_prompt',
+    'Write the performance report for the last {{days}} days.',
+    { days }
+  );
+
+  // The report is the assistant's answer to this message, sent for the user
+  // when they press the button. It waits for the saved thread, so it is not
+  // sent into a conversation that already has the report.
+  useEffect(() => {
+    if (!write || !loaded || writeSent.current) {
+      return;
     }
-    return (report.report?.changes || [])
-      .slice(0, 3)
-      .map(
-        (change) =>
-          `${t('performance_chat_how', 'How do I do this:')} ${change.title}`
-      );
-  }, [report, t]);
+    writeSent.current = true;
+    onWriteSent();
+    if (empty) {
+      appendMessage(new TextMessage({ content: writePrompt, role: Role.User }));
+    }
+  }, [write, loaded, empty, appendMessage, writePrompt, onWriteSent]);
 
   const suggestions = useMemo<SuggestionItem[]>(() => {
     // The last thing said. Messages without text (the agent's state, tool
@@ -89,8 +111,11 @@ const PerformanceChatShell: FC<{ report: PerformanceReport }> = ({
         typeof message.content === 'string'
     );
     const last = spoken[spoken.length - 1];
-    const followUps = !messages.length
-      ? reportFollowUps
+    // A thread with nothing in it has no report yet: offer to write it.
+    const followUps = empty
+      ? loaded && !write
+        ? [writePrompt]
+        : []
       : !inProgress && last?.role === 'assistant'
       ? splitFollowUps(last.content).followUps
       : [];
@@ -98,54 +123,34 @@ const PerformanceChatShell: FC<{ report: PerformanceReport }> = ({
       title: followUp,
       message: followUp,
     }));
-  }, [messages, inProgress, reportFollowUps]);
-
-  const ReportAssistantMessage = useCallback<FC<AssistantMessageProps>>(
-    (props) =>
-      props.message?.id === REPORT_MESSAGE_ID ? (
-        <div className="copilotKitMessage copilotKitAssistantMessage w-full">
-          <PerformanceReportMessage report={report} />
-        </div>
-      ) : (
-        <FollowUpsAssistantMessage {...props} />
-      ),
-    [report]
-  );
+  }, [messages, empty, loaded, write, inProgress, writePrompt]);
 
   return (
-    <div className="flex flex-col gap-[8px]">
-      <p className="text-[13px] text-newTableText">
-        {t(
-          'performance_chat_description',
-          "Ask a question, or pick one below. The assistant can change a pipeline's schedule for you, and asks before it does. Each message is answered by an AI model, only when you send it."
-        )}
-      </p>
-      <div
-        style={
-          {
-            '--copilot-kit-primary-color': 'var(--new-btn-text)',
-            '--copilot-kit-background-color': 'var(--new-bg-color)',
-          } as CopilotKitCSSProperties
-        }
-        className="agent agent--inline overflow-hidden rounded-[8px] border border-newTableBorder bg-newBgColorInner"
-      >
-        <CopilotChat
-          className="w-full"
-          labels={{
-            title: t('your_assistant', 'Your Assistant'),
-            initial: REPORT_MESSAGE_ID,
-            placeholder: t(
-              'performance_chat_initial',
-              'Ask me about this report, or tell me what you would like to change.'
-            ),
-          }}
-          // An explicit list, even an empty one, stops CopilotKit from
-          // making suggestions of its own with extra AI calls.
-          suggestions={suggestions}
-          onInProgress={setInProgress}
-          AssistantMessage={ReportAssistantMessage}
-        />
-      </div>
+    <div
+      style={
+        {
+          '--copilot-kit-primary-color': 'var(--new-btn-text)',
+          '--copilot-kit-background-color': 'var(--new-bg-color)',
+        } as CopilotKitCSSProperties
+      }
+      className="agent h-[600px] overflow-hidden rounded-[8px] border border-newTableBorder bg-newBgColorInner pb-[16px]"
+    >
+      <LoadMessages id={threadId} onLoaded={onLoaded} />
+      <CopilotChat
+        className="h-full w-full"
+        labels={{
+          title: t('your_assistant', 'Your Assistant'),
+          placeholder: t(
+            'performance_chat_placeholder',
+            'Ask about this report, or say what you would like to change.'
+          ),
+        }}
+        // An explicit list, even an empty one, stops CopilotKit from
+        // making suggestions of its own with extra AI calls.
+        suggestions={suggestions}
+        onInProgress={setInProgress}
+        AssistantMessage={FollowUpsAssistantMessage}
+      />
     </div>
   );
 };
