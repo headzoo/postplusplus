@@ -103,10 +103,13 @@ export type PerformanceReportContent = {
   findings: Array<{ title: string; detail: string }>;
   changes: Array<{ title: string; detail: string; evidence: string }>;
   limits: string[];
+  // Missing on reports written before the chat was added.
+  followUps?: string[];
 };
 
 export type PerformanceReport = {
   id: string;
+  threadId: string;
   status: 'PENDING' | 'READY' | 'FAILED';
   windowDays: number;
   model: string;

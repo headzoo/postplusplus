@@ -51,6 +51,16 @@ A post that fits two kinds is counted once, in this order: quote post, video, im
 
 A report is written only when you click the button. You can write one for each period (7, 30 and 90 days), and a new one after the next daily collection brings new numbers. Until then the button stays off.
 
+## Ask about the report
+
+Under a written report is **Ask about this report**, a chat with the Post++ assistant. It has read the report, the numbers behind it and the sample of posts, so you can ask what a finding means, which posts did worst, or how to carry out a change.
+
+- **Prompt buttons.** The chat starts with a few prompts that come from the report's changes. After each answer the assistant offers new ones that follow from what it just said. Click one to send it, or type your own.
+- **Schedule changes.** The assistant can change a [Pipeline's weekly schedule](/help/pipelines#weekly-schedule), for example to post less or at other times. It first shows the schedule now and the one it proposes, in the Pipeline's timezone, and changes it only after you agree. Posts a slot has already picked up, about a day ahead, keep their old time.
+- **One conversation per report.** The conversation is saved with its report and is there when you come back. A new report starts a new conversation. These conversations also appear under **Threads** on the [Agent](/help/agent#threads) page.
+
+Each message you send is answered by an AI model. Nothing is sent until you send a message or click a prompt.
+
 ## Limits
 
 - Numbers are a day old at most times. The page shows when they were last collected.

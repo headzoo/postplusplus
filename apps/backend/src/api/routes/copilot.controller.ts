@@ -26,7 +26,10 @@ import {
   AuthorizationActions,
   Sections,
 } from '@gitroom/backend/services/auth/permissions/permission.exception.class';
-import type { SelectedPipelineContext } from '@gitroom/nestjs-libraries/chat/load.tools.service';
+import type {
+  PerformancePageContext,
+  SelectedPipelineContext,
+} from '@gitroom/nestjs-libraries/chat/load.tools.service';
 import type { HelpPageContext } from '@gitroom/nestjs-libraries/help/help.types';
 import {
   formatFollowerPageContext,
@@ -48,6 +51,7 @@ export type ChannelsContext = {
   integrations: UiIntegrationContext[];
   pipeline: SelectedPipelineContext | null;
   followerPage: FollowerPageContext | null;
+  performancePage: PerformancePageContext | null;
   helpPage: HelpPageContext | null;
   organization: string;
   user?: string;
@@ -155,6 +159,32 @@ const isFollowerPageContext = (value: unknown): value is FollowerPageContext =>
   typeof value.pagination.size === 'number' &&
   typeof value.pagination.number === 'number';
 
+const PERFORMANCE_PAGE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const PERFORMANCE_PAGE_TIMEZONE_PATTERN = /^[A-Za-z0-9_+\-/]{1,100}$/;
+
+const matches = (value: unknown, pattern: RegExp): value is string =>
+  typeof value === 'string' && pattern.test(value);
+
+// These values are written into the agent's instructions, so only ids, a
+// timezone name and a known number of days are let through. The channel's
+// name and the report itself are read on the server by the agent's tools.
+const getPerformancePageContext = (
+  value: unknown
+): PerformancePageContext | null => {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { integrationId, days, timezone } = value;
+  if (
+    !matches(integrationId, PERFORMANCE_PAGE_ID_PATTERN) ||
+    !matches(timezone, PERFORMANCE_PAGE_TIMEZONE_PATTERN) ||
+    (days !== 7 && days !== 30 && days !== 90)
+  ) {
+    return null;
+  }
+  return { integrationId, days, timezone };
+};
+
 const isHelpPageContext = (value: unknown): value is HelpPageContext =>
   isRecord(value) &&
   value.open === true &&
@@ -179,6 +209,7 @@ export class CopilotController {
         integrations: [] as UiIntegrationContext[],
         pipeline: null,
         followerPage: null,
+        performancePage: null,
         helpPage: null,
       };
     }
@@ -191,6 +222,7 @@ export class CopilotController {
       followerPage: isFollowerPageContext(properties.followerPage)
         ? formatFollowerPageContext(properties.followerPage)
         : null,
+      performancePage: getPerformancePageContext(properties.performancePage),
       helpPage: isHelpPageContext(properties.helpPage)
         ? properties.helpPage
         : null,
@@ -208,6 +240,7 @@ export class CopilotController {
     requestContext.set('integrations', properties.integrations);
     requestContext.set('pipeline', properties.pipeline);
     requestContext.set('followerPage', properties.followerPage);
+    requestContext.set('performancePage', properties.performancePage);
     requestContext.set('helpPage', properties.helpPage);
     requestContext.set('organization', JSON.stringify(organization));
     if (user) {

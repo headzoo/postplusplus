@@ -2,7 +2,7 @@
 
 Performance shows how a channel's posts are doing and what to change. Open it from **Performance** in the main navigation, below **Followers**. It answers questions the [Dashboard](/help/dashboard) charts don't: whether posting more is helping, which kinds of post travel, who likes your posts, and who you spend your replies on.
 
-Performance is available for **X** channels. Other channels show **Performance is not available for this kind of channel yet.**
+Performance is available for **X** channels. Only channels that support it are listed in the sidebar.
 
 ## Pick a channel and a period
 
@@ -50,6 +50,16 @@ A post that fits two kinds is counted once, in this order: quote post, video, im
 3. **What this cannot show** lists what the numbers leave out.
 
 A report is written only when you click the button. You can write one for each period (7, 30 and 90 days), and a new one after the next daily collection brings new numbers. Until then the button stays off.
+
+## Ask about the report
+
+Under a written report is **Ask about this report**, a chat with the Post++ assistant. It has read the report, the numbers behind it and the sample of posts, so you can ask what a finding means, which posts did worst, or how to carry out a change.
+
+- **Prompt buttons.** The chat starts with a few prompts that come from the report's changes. After each answer the assistant offers new ones that follow from what it just said. Click one to send it, or type your own.
+- **Schedule changes.** The assistant can change a [Pipeline's weekly schedule](/help/pipelines#weekly-schedule), for example to post less or at other times. It first shows the schedule now and the one it proposes, in the Pipeline's timezone, and changes it only after you agree. Posts a slot has already picked up, about a day ahead, keep their old time.
+- **One conversation per report.** The conversation is saved with its report and is there when you come back. A new report starts a new conversation. These conversations also appear under **Threads** on the [Agent](/help/agent#threads) page.
+
+Each message you send is answered by an AI model. Nothing is sent until you send a message or click a prompt.
 
 ## Limits
 

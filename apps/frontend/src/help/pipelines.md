@@ -40,6 +40,8 @@ On `/pipelines/[id]`:
 
 Times use the **Pipeline timezone**. Conflict toast: **A slot already exists at this time for this day.**
 
+The assistant can also change a schedule for you, in the chat under a [Performance report](/help/performance#ask-about-the-report) or on the [Agent](/help/agent) page. It shows the schedule now and the one it proposes, and changes it only after you agree.
+
 ## Queue content without picking dates
 
 From the post composer on the [Calendar](/help/calendar#scheduling):

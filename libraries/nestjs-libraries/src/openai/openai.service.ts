@@ -38,12 +38,15 @@ const OPENAI_IMAGE_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
+// Plain strings only: OpenAI refuses a strict schema that holds a piped
+// field ("'allOf' is not permitted"). Lengths are trimmed after the answer
+// arrives, in rerankTriageCandidates.
 const TriageRerankResponse = z.object({
   candidates: z.array(
     z.object({
-      externalId: z.string().min(1).max(512),
-      reason: truncateString(280).pipe(z.string().min(1)),
-      suggestedAction: truncateString(280).pipe(z.string().min(1)),
+      externalId: z.string(),
+      reason: z.string(),
+      suggestedAction: z.string(),
     })
   ),
 });
@@ -64,6 +67,7 @@ const PerformanceReportResponse = z.object({
     })
   ),
   limits: z.array(z.string()),
+  followUps: z.array(z.string()),
 });
 
 export type PerformanceReport = z.infer<typeof PerformanceReportResponse>;
@@ -93,6 +97,10 @@ const trimPerformanceReport = (
     .map((limit) => trimText(limit, 280))
     .filter(Boolean)
     .slice(0, 6),
+  followUps: report.followUps
+    .map((followUp) => trimText(followUp, 120))
+    .filter(Boolean)
+    .slice(0, 4),
 });
 
 export type PerformanceReportInput = {
@@ -538,7 +546,11 @@ Do not infer private traits. Omit candidates when deferral or no engagement is a
     if (!parsed) {
       throw new Error('Empty triage rerank');
     }
-    return parsed.candidates;
+    return parsed.candidates.map((candidate) => ({
+      externalId: candidate.externalId,
+      reason: trimText(candidate.reason, 280),
+      suggestedAction: trimText(candidate.suggestedAction, 280),
+    }));
   }
 
   async scoreLeadFit(input: {
@@ -659,6 +671,7 @@ headline: one or two sentences with the main point.
 findings: what the numbers say, most important first, eight at most. Compare medians, not totals, when a few posts are far above the rest. Say when a difference is too small or rests on too few posts to mean anything.
 changes: what to do differently, in order of likely effect on reach, eight at most. Each one is a concrete action for this channel, with the evidence for it from the input. Read the sample posts to judge topics and tone, and say which kinds of post to make more or fewer of. Say when a suggestion is your inference and not a measured result.
 limits: what this data cannot show, six at most.
+followUps: two to four short requests the owner could send next to the chat assistant under this report, each written as the owner would say it and each following from one of your changes. The assistant can answer questions about these numbers, change a pipeline's weekly schedule, and queue posts on a pipeline. Name the pipeline when a request is about one (pipelines are the sources in "numbers"). Example shape: "Change the <pipeline name> pipeline to post once a day".
 Write plainly, in short sentences, for the channel's owner. No hype and no filler. Do not infer private traits about people.`,
           },
           {

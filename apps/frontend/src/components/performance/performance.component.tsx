@@ -22,6 +22,7 @@ import {
   newDayjs,
 } from '@gitroom/frontend/components/layout/set.timezone';
 import { PerformanceWindowDays } from '@gitroom/frontend/components/performance/performance.types';
+import { PerformanceChat } from '@gitroom/frontend/components/performance/performance.chat';
 import { usePerformance } from '@gitroom/frontend/components/performance/use.performance';
 import { usePerformanceChannels } from '@gitroom/frontend/components/performance/use.performance.channels';
 import { usePerformanceReport } from '@gitroom/frontend/components/performance/use.performance.report';
@@ -338,7 +339,16 @@ export const Performance: FC = () => {
                 loading={reportLoading}
                 requesting={requestingReport}
                 onRequest={writeReport}
-              />
+              >
+                {!!reportData?.report && !!selectedIntegrationId && (
+                  <PerformanceChat
+                    report={reportData.report}
+                    integrationId={selectedIntegrationId}
+                    days={days}
+                    timezone={timezone}
+                  />
+                )}
+              </PerformanceReportCard>
               {available.summary.posts ? (
                 <>
                   <PerformancePeriods performance={available} />

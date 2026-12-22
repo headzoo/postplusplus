@@ -440,6 +440,106 @@ describe('ChannelPerformanceService', () => {
   describe('reports', () => {
     const snapshotAt = new Date('2026-12-21T06:00:00.000Z');
 
+    it('gives a report the same chat thread every time, as a UUID', async () => {
+      const harness = createHarness();
+      harness.repository.getLatestPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'READY',
+        windowDays: 30,
+        model: 'gpt-5.2',
+        snapshotAt,
+        createdAt: new Date(),
+        report: { headline: 'Post less.' },
+      });
+
+      const first = await harness.service.getReport('org', 'integration', 30);
+      const second = await harness.service.getReport('org', 'integration', 30);
+
+      expect(first.report?.threadId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/
+      );
+      expect(second.report?.threadId).toBe(first.report?.threadId);
+    });
+
+    it('gives the chat agent the report and what it was written from, without the documents', async () => {
+      const harness = createHarness();
+      harness.repository.getLatestPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'READY',
+        windowDays: 30,
+        model: 'gpt-5.2',
+        snapshotAt,
+        createdAt: new Date('2026-12-21T07:00:00.000Z'),
+        report: { headline: 'Post less.', changes: [] },
+        input: {
+          channel: { name: 'Sean', provider: 'x' },
+          strategy: { id: 'grow_audience', directives: ['Reply first.'] },
+          channelDocuments: [{ name: 'BRAND.md', content: 'Long text' }],
+          numbers: { summary: { posts: 2 } },
+          posts: [{ id: 'a', likes: 10 }],
+        },
+      });
+
+      await expect(
+        harness.service.getReportForAgent('org', 'integration', 30)
+      ).resolves.toEqual({
+        channel: { id: 'integration', name: 'Sean' },
+        days: 30,
+        status: 'READY',
+        report: {
+          id: 'report',
+          writtenAt: '2026-12-21T07:00:00.000Z',
+          numbersCollectedAt: '2026-12-21T06:00:00.000Z',
+          headline: 'Post less.',
+          changes: [],
+        },
+        basis: {
+          channel: { name: 'Sean', provider: 'x' },
+          numbers: { summary: { posts: 2 } },
+          posts: [{ id: 'a', likes: 10 }],
+        },
+      });
+      expect(
+        harness.repository.getLatestPerformanceReport
+      ).toHaveBeenCalledWith('org', 'integration', 30);
+    });
+
+    it('tells the chat agent where a report stands when none is ready', async () => {
+      const harness = createHarness();
+      harness.repository.getLatestPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'PENDING',
+        windowDays: 30,
+        createdAt: new Date(),
+      });
+
+      await expect(
+        harness.service.getReportForAgent('org', 'integration', 30)
+      ).resolves.toMatchObject({
+        status: 'PENDING',
+        report: null,
+        basis: null,
+      });
+
+      harness.repository.getLatestPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'FAILED',
+        windowDays: 30,
+        createdAt: new Date(),
+      });
+      await expect(
+        harness.service.getReportForAgent('org', 'integration', 30)
+      ).resolves.toMatchObject({ status: 'FAILED', report: null });
+
+      harness.repository.getLatestPerformanceReport.mockResolvedValue(null);
+      await expect(
+        harness.service.getReportForAgent('org', 'integration', 30)
+      ).resolves.toMatchObject({ status: 'NONE', report: null });
+      await expect(
+        harness.service.getReportForAgent('org', 'integration', 45)
+      ).rejects.toThrow('Unsupported performance window');
+    });
+
     it('refuses a second report on the same numbers', async () => {
       const harness = createHarness();
       harness.repository.countPerformancePosts.mockResolvedValue(5);

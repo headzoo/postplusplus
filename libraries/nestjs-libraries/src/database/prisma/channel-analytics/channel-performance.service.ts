@@ -12,6 +12,7 @@ import {
   ChannelPerformanceReportStatus,
   Prisma,
 } from '@prisma/client';
+import { createHash } from 'crypto';
 import { TemporalService } from 'nestjs-temporal-core';
 import { TypedSearchAttributes } from '@temporalio/common';
 import { organizationId as organizationIdAttribute } from '@gitroom/nestjs-libraries/temporal/temporal.search.attribute';
@@ -214,6 +215,55 @@ export class ChannelPerformanceService {
     }
     return {
       report: this.formatReport(report, syncState?.lastSuccessfulSnapshotAt),
+    };
+  }
+
+  /**
+   * The latest written report for the chat agent, with the numbers and
+   * sample posts it was written from, so answers rest on the same facts.
+   */
+  async getReportForAgent(
+    organizationId: string,
+    integrationId: string,
+    days: number
+  ) {
+    this.validateWindow(days);
+    const channel = await this.getSupportedChannel(
+      organizationId,
+      integrationId
+    );
+    const report = await this._repository.getLatestPerformanceReport(
+      organizationId,
+      integrationId,
+      days
+    );
+    if (report?.status !== ChannelPerformanceReportStatus.READY) {
+      return {
+        channel: { id: channel.id, name: channel.name },
+        days,
+        status: report && !this.reportTimedOut(report) ? report.status : 'NONE',
+        report: null,
+        basis: null,
+      };
+    }
+    // The strategy and documents were instructions for the report's writer,
+    // and the documents are long. The agent has its own, so leave them out.
+    const {
+      channelDocuments: _documents,
+      strategy: _strategy,
+      ...basis
+    } = (report.input || {}) as Record<string, unknown>;
+    return {
+      channel: { id: channel.id, name: channel.name },
+      days,
+      status: report.status,
+      report: {
+        id: report.id,
+        writtenAt: report.createdAt.toISOString(),
+        numbersCollectedAt: report.snapshotAt?.toISOString() || null,
+        ...((report.report || {}) as Record<string, unknown>),
+      },
+      basis,
     };
   }
 
@@ -931,6 +981,7 @@ export class ChannelPerformanceService {
     const timedOut = this.reportTimedOut(report);
     return {
       id: report.id,
+      threadId: this.reportThreadId(report.id),
       status: timedOut ? ChannelPerformanceReportStatus.FAILED : report.status,
       windowDays: report.windowDays,
       model: report.model,
@@ -949,6 +1000,23 @@ export class ChannelPerformanceService {
         ? report.error
         : null,
     };
+  }
+
+  /**
+   * The chat thread that belongs to a report: a UUID made from its id, so a
+   * conversation stays with its report without a column of its own.
+   */
+  private reportThreadId(reportId: string) {
+    const hex = createHash('sha1')
+      .update(`performance-report:${reportId}`)
+      .digest('hex');
+    return [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      `5${hex.slice(13, 16)}`,
+      `a${hex.slice(17, 20)}`,
+      hex.slice(20, 32),
+    ].join('-');
   }
 
   private reportTimedOut(

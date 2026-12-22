@@ -6,7 +6,6 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { CopilotChat, CopilotKitCSSProperties } from '@copilotkit/react-ui';
@@ -29,11 +28,6 @@ import {
 } from '@gitroom/frontend/components/agents/agent';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
 import { useParams } from 'next/navigation';
-import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
-import {
-  Message as CopilotMessage,
-  TextMessage,
-} from '@copilotkit/runtime-client-gql';
 import {
   ADD_EDIT_MODAL_OPTIONS,
   AddEditModal,
@@ -43,8 +37,11 @@ import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { ExistingDataContextProvider } from '@gitroom/frontend/components/launches/helpers/use.existing.data';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
-
-const isNewAgentChat = (id?: string) => !id || id === 'new';
+import {
+  isNewAgentChat,
+  LoadMessages,
+} from '@gitroom/frontend/components/agents/agent.load.messages';
+import { FollowUpsAssistantMessage } from '@gitroom/frontend/components/agents/agent.follow.ups';
 
 export const AgentChat: FC = () => {
   const { backendUrl } = useVariables();
@@ -111,69 +108,13 @@ const AgentChatShell: FC<{ isNew: boolean }> = ({ isNew }) => {
               title: t('your_assistant', 'Your Assistant'),
             }}
             UserMessage={Message}
+            AssistantMessage={FollowUpsAssistantMessage}
             Input={NewInput}
           />
         </div>
       </div>
     </div>
   );
-};
-
-const LoadMessages: FC<{ id?: string }> = ({ id }) => {
-  const { messages, setMessages } = useCopilotMessagesContext();
-  const fetch = useFetch();
-  const currentId = useRef<string | null>(null);
-  const loaded = useRef<{ id: string; messages: CopilotMessage[] } | null>(
-    null
-  );
-
-  const loadMessages = useCallback(async (idToSet: string) => {
-    const data = await (await fetch(`/copilot/${idToSet}/list`)).json();
-    const list = data.messages.map((p: any) => {
-      return new TextMessage({
-        content: p.content.content,
-        role: p.role,
-      });
-    });
-
-    if (currentId.current !== idToSet) {
-      return;
-    }
-
-    loaded.current = { id: idToSet, messages: list };
-    setMessages(list);
-  }, []);
-
-  useEffect(() => {
-    const resolvedId = id || 'new';
-    currentId.current = resolvedId;
-    if (isNewAgentChat(id)) {
-      loaded.current = { id: resolvedId, messages: [] };
-      setMessages([]);
-      return;
-    }
-    loaded.current = null;
-    loadMessages(id!);
-  }, [id]);
-
-  // CopilotKit resolves loadAgentState to an empty list for Mastra local agents
-  // and can clobber the messages we hold, depending on which request resolves last
-  useEffect(() => {
-    if (loaded.current?.id !== id) {
-      return;
-    }
-
-    if (messages.length) {
-      loaded.current.messages = messages;
-      return;
-    }
-
-    if (loaded.current.messages.length) {
-      setMessages(loaded.current.messages);
-    }
-  }, [messages, id]);
-
-  return null;
 };
 
 const Message: FC<UserMessageProps> = (props) => {

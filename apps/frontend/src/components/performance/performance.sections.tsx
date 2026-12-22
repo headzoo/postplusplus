@@ -613,7 +613,8 @@ export const PerformanceReportCard: FC<{
   loading: boolean;
   requesting: boolean;
   onRequest: () => void;
-}> = ({ report, loading, requesting, onRequest }) => {
+  children?: ReactNode;
+}> = ({ report, loading, requesting, onRequest, children }) => {
   const t = useT();
   const pending = report?.status === 'PENDING';
   const content = report?.status === 'READY' ? report.report : null;
@@ -699,6 +700,7 @@ export const PerformanceReportCard: FC<{
           </p>
         </div>
       )}
+      {content && children}
       {!loading && !pending && (
         <div className="flex flex-wrap items-center gap-[12px]">
           <Button

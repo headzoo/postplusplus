@@ -6,6 +6,7 @@ module.exports = {
     '<rootDir>/libraries/nestjs-libraries/src/database/prisma/autopost/**/*.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/database/prisma/context-documents/**/*.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/chat/tools/pipeline.context-document.tools.spec.ts',
+    '<rootDir>/libraries/nestjs-libraries/src/chat/tools/pipeline.schedule.tools.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/chat/tools/context-document.tools.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/chat/tools/expertise.tools.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/chat/tools/help.tools.spec.ts',

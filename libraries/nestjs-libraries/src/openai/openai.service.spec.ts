@@ -162,6 +162,7 @@ describe('OpenaiService.generatePerformanceReport', () => {
         { title: 'Post less', detail: 'Three a day.', evidence: 'Median 10.' },
       ],
       limits: ['One snapshot a day.'],
+      followUps: ['Change the Funny pipeline to post once a day'],
     };
     mockChatParse.mockResolvedValue({
       choices: [{ message: { parsed: report } }],
@@ -185,7 +186,13 @@ describe('OpenaiService.generatePerformanceReport', () => {
       choices: [
         {
           message: {
-            parsed: { headline: 'x', findings: [], changes: [], limits: [] },
+            parsed: {
+              headline: 'x',
+              findings: [],
+              changes: [],
+              limits: [],
+              followUps: [],
+            },
           },
         },
       ],
@@ -214,6 +221,14 @@ describe('OpenaiService.generatePerformanceReport', () => {
                 { title: ' ', detail: 'No title.', evidence: 'none' },
               ],
               limits: ['', 'One collection a day.'],
+              followUps: [
+                ' Change the Funny pipeline to post once a day ',
+                '',
+                'b',
+                'c',
+                'd',
+                'e',
+              ],
             },
           },
         },
@@ -227,6 +242,12 @@ describe('OpenaiService.generatePerformanceReport', () => {
       { title: 'Post less', detail: 'Three a day.', evidence: '' },
     ]);
     expect(report.limits).toEqual(['One collection a day.']);
+    expect(report.followUps).toEqual([
+      'Change the Funny pipeline to post once a day',
+      'b',
+      'c',
+      'd',
+    ]);
   });
 
   it('fails when the model returns nothing', async () => {
@@ -236,5 +257,53 @@ describe('OpenaiService.generatePerformanceReport', () => {
     await expect(
       service.generatePerformanceReport(input, 'gpt-5.2')
     ).rejects.toThrow('Empty performance report');
+  });
+});
+
+describe('OpenaiService.rerankTriageCandidates', () => {
+  const service = new OpenaiService();
+  const input = {
+    triage: 'hot' as const,
+    strategy: { id: 'grow_audience', version: 1, summary: '', directives: [] },
+    channelDocuments: [],
+    expertise: [],
+    candidates: [{ externalId: 'u1', rulesReason: 'Replied twice' }],
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('asks for a schema OpenAI accepts and trims what comes back', async () => {
+    mockChatParse.mockResolvedValue({
+      choices: [
+        {
+          message: {
+            parsed: {
+              candidates: [
+                {
+                  externalId: 'u1',
+                  reason: `  ${'r'.repeat(400)}`,
+                  suggestedAction: ' Reply to their last post ',
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+
+    await expect(service.rerankTriageCandidates(input)).resolves.toEqual([
+      {
+        externalId: 'u1',
+        reason: 'r'.repeat(280),
+        suggestedAction: 'Reply to their last post',
+      },
+    ]);
+    const schema = JSON.stringify(
+      mockChatParse.mock.calls[0][0].response_format.json_schema.schema
+    );
+    // OpenAI answers 400 "'allOf' is not permitted" for a piped field.
+    expect(schema).not.toMatch(/allOf|anyOf|minLength|maxLength/);
   });
 });
