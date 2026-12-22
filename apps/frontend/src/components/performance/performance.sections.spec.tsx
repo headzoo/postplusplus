@@ -55,6 +55,7 @@ import {
   PerformancePeople,
   PerformancePeriods,
   PerformanceReportCard,
+  PerformanceReportMessage,
   PerformanceSummary,
   PerformanceTopPosts,
 } from '@gitroom/frontend/components/performance/performance.sections';
@@ -258,21 +259,18 @@ describe('Performance sections', () => {
       expect(onRequest).toHaveBeenCalledTimes(1);
     });
 
-    it('shows a written report and holds the button until new numbers come', () => {
+    it('holds the button of a written report until new numbers come', () => {
       render(
         <PerformanceReportCard
           report={report}
           loading={false}
           requesting={false}
           onRequest={jest.fn()}
-        />
+        >
+          <div>the chat</div>
+        </PerformanceReportCard>
       );
-      expect(
-        screen.getByText('You are posting more and reaching the same people.')
-      ).toBeTruthy();
-      expect(screen.getByText('Post less')).toBeTruthy();
-      expect(screen.getByText('Median likes fell from 15 to 10.')).toBeTruthy();
-      expect(screen.getByText('One collection a day.')).toBeTruthy();
+      expect(screen.getByText('the chat')).toBeTruthy();
       expect(
         (
           screen.getByRole('button', {
@@ -282,7 +280,21 @@ describe('Performance sections', () => {
       ).toBe(true);
     });
 
-    it('shows that a report is being written, with no button', () => {
+    it('leaves the report itself to the chat', () => {
+      render(
+        <PerformanceReportCard
+          report={report}
+          loading={false}
+          requesting={false}
+          onRequest={jest.fn()}
+        />
+      );
+      expect(
+        screen.queryByText('You are posting more and reaching the same people.')
+      ).toBeNull();
+    });
+
+    it('shows no button while a report is being written', () => {
       render(
         <PerformanceReportCard
           report={{
@@ -296,13 +308,10 @@ describe('Performance sections', () => {
           onRequest={jest.fn()}
         />
       );
-      expect(
-        screen.getByText('Writing the report. This takes about a minute.')
-      ).toBeTruthy();
       expect(screen.queryByRole('button')).toBeNull();
     });
 
-    it('shows why a report failed and lets you try again', () => {
+    it('lets you try again after a report failed', () => {
       render(
         <PerformanceReportCard
           report={{
@@ -317,7 +326,6 @@ describe('Performance sections', () => {
           onRequest={jest.fn()}
         />
       );
-      expect(screen.getByText('quota exceeded')).toBeTruthy();
       expect(
         (
           screen.getByRole('button', {
@@ -325,6 +333,41 @@ describe('Performance sections', () => {
           }) as HTMLButtonElement
         ).disabled
       ).toBe(false);
+    });
+
+    it('shows a written report', () => {
+      render(<PerformanceReportMessage report={report} />);
+      expect(
+        screen.getByText('You are posting more and reaching the same people.')
+      ).toBeTruthy();
+      expect(screen.getByText('Post less')).toBeTruthy();
+      expect(screen.getByText('Median likes fell from 15 to 10.')).toBeTruthy();
+      expect(screen.getByText('One collection a day.')).toBeTruthy();
+    });
+
+    it('says that a report is being written', () => {
+      render(
+        <PerformanceReportMessage
+          report={{ ...report, status: 'PENDING', report: null }}
+        />
+      );
+      expect(
+        screen.getByText('Writing the report. This takes about a minute.')
+      ).toBeTruthy();
+    });
+
+    it('says why a report failed', () => {
+      render(
+        <PerformanceReportMessage
+          report={{
+            ...report,
+            status: 'FAILED',
+            report: null,
+            error: 'quota exceeded',
+          }}
+        />
+      );
+      expect(screen.getByText('quota exceeded')).toBeTruthy();
     });
   });
 });

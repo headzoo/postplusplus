@@ -608,25 +608,18 @@ export const PerformancePeople: FC<{ performance: ChannelPerformance }> = ({
   );
 };
 
-export const PerformanceReportCard: FC<{
-  report: PerformanceReport | null | undefined;
-  loading: boolean;
-  requesting: boolean;
-  onRequest: () => void;
-  children?: ReactNode;
-}> = ({ report, loading, requesting, onRequest, children }) => {
+/**
+ * The written report, shown as the assistant's first message in the report's
+ * chat. While it is being written, or when that failed, the message says so.
+ */
+export const PerformanceReportMessage: FC<{ report: PerformanceReport }> = ({
+  report,
+}) => {
   const t = useT();
-  const pending = report?.status === 'PENDING';
-  const content = report?.status === 'READY' ? report.report : null;
+  const content = report.status === 'READY' ? report.report : null;
   return (
-    <PerformanceCard
-      title={t('performance_what_to_change', 'What to change')}
-      description={t(
-        'performance_report_description',
-        'A written review of these numbers and your posts, made by an AI model when you ask for it.'
-      )}
-    >
-      {pending && (
+    <>
+      {report.status === 'PENDING' && (
         <p className="text-[14px] text-newTableText">
           {t(
             'performance_report_pending',
@@ -634,7 +627,7 @@ export const PerformanceReportCard: FC<{
           )}
         </p>
       )}
-      {report?.status === 'FAILED' && (
+      {report.status === 'FAILED' && (
         <p className="text-[14px] text-red-500">
           {report.error ||
             t('performance_report_failed', 'The report could not be written.')}
@@ -695,12 +688,38 @@ export const PerformanceReportCard: FC<{
           )}
           <p className="text-[12px] text-newTableText">
             {t('performance_report_written', 'Written')}{' '}
-            {newDayjs(report!.createdAt).format('MMM D, YYYY h:mm A')} ·{' '}
-            {report!.model}
+            {newDayjs(report.createdAt).format('MMM D, YYYY h:mm A')} ·{' '}
+            {report.model}
           </p>
         </div>
       )}
-      {content && children}
+    </>
+  );
+};
+
+/**
+ * The card around a report. The report itself is read in its chat, which is
+ * passed in as children; the card adds the button that writes one.
+ */
+export const PerformanceReportCard: FC<{
+  report: PerformanceReport | null | undefined;
+  loading: boolean;
+  requesting: boolean;
+  onRequest: () => void;
+  children?: ReactNode;
+}> = ({ report, loading, requesting, onRequest, children }) => {
+  const t = useT();
+  const pending = report?.status === 'PENDING';
+  const written = report?.status === 'READY' && !!report.report;
+  return (
+    <PerformanceCard
+      title={t('performance_what_to_change', 'What to change')}
+      description={t(
+        'performance_report_description',
+        'A written review of these numbers and your posts, made by an AI model when you ask for it.'
+      )}
+    >
+      {children}
       {!loading && !pending && (
         <div className="flex flex-wrap items-center gap-[12px]">
           <Button
@@ -708,7 +727,7 @@ export const PerformanceReportCard: FC<{
             loading={requesting}
             disabled={requesting || !!report?.current}
           >
-            {content
+            {written
               ? t('performance_report_again', 'Write a new report')
               : t('performance_report_write', 'Write the report')}
           </Button>

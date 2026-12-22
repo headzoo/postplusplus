@@ -90,6 +90,15 @@ New tools in `libraries/nestjs-libraries/src/chat/tools/`, in the shape of `pipe
 - `reportId` was sent to the agent and never used. Removed.
 - `LoadMessages` no longer breaks when the thread list answers with an error.
 
+## Changed on 2026-12-22: the report is in the chat
+
+Sean wanted the report inside the agent chat, not above it. The first assumption above ("the chat sits under it") was wrong.
+
+- The "What to change" card is now the chat. The written report is the assistant's first message (`PerformanceReportMessage` in `performance.sections.tsx`, placed through CopilotChat's `initial` label in `performance.chat.tsx`). "Writing the report" and a failure are shown in that same message, so the chat is there as soon as a report is asked for.
+- The chat no longer has a fixed height with its own scroll. It grows with its messages and the page scrolls (`.agent--inline` in `global.scss`), so the report reads from the top.
+- The report is drawn by the page. It is not saved as a message in the thread, so the same thread opened on the Agent page shows the conversation without the report, and the agent still reads the report through `getChannelPerformanceReport`.
+- The agent's instructions say the report is the first message of the chat and the button is under it.
+
 ## What could not be checked on this machine
 
 - The chat in a browser, and a real conversation with the agent: the backend does not start here (no Temporal). So these are unproven until deployed: that the model writes the `[follow-ups]` block reliably, that the buttons look right in the card, and that a saved conversation comes back after a reload.

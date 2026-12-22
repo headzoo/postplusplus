@@ -1,7 +1,8 @@
 'use client';
 
-import { FC, useMemo, useState } from 'react';
+import { FC, useCallback, useMemo, useState } from 'react';
 import { CopilotChat, CopilotKitCSSProperties } from '@copilotkit/react-ui';
+import { AssistantMessageProps } from '@copilotkit/react-ui/dist/components/chat/props';
 import {
   CopilotKit,
   useCopilotMessagesContext,
@@ -14,10 +15,16 @@ import {
   splitFollowUps,
 } from '@gitroom/frontend/components/agents/agent.follow.ups';
 import { LoadMessages } from '@gitroom/frontend/components/agents/agent.load.messages';
+import { PerformanceReportMessage } from '@gitroom/frontend/components/performance/performance.sections';
 import {
   PerformanceReport,
   PerformanceWindowDays,
 } from '@gitroom/frontend/components/performance/performance.types';
+
+// CopilotChat shows its "initial" label as the assistant's first message, with
+// the label's text as the message id. The chat swaps that message for the
+// written report, so the report opens the conversation.
+const REPORT_MESSAGE_ID = 'performance-report';
 
 type PerformanceChatProps = {
   report: PerformanceReport;
@@ -93,11 +100,20 @@ const PerformanceChatShell: FC<{ report: PerformanceReport }> = ({
     }));
   }, [messages, inProgress, reportFollowUps]);
 
+  const ReportAssistantMessage = useCallback<FC<AssistantMessageProps>>(
+    (props) =>
+      props.message?.id === REPORT_MESSAGE_ID ? (
+        <div className="copilotKitMessage copilotKitAssistantMessage w-full">
+          <PerformanceReportMessage report={report} />
+        </div>
+      ) : (
+        <FollowUpsAssistantMessage {...props} />
+      ),
+    [report]
+  );
+
   return (
     <div className="flex flex-col gap-[8px]">
-      <h4 className="text-[13px] font-[600] uppercase tracking-wide text-newTableText">
-        {t('performance_chat_title', 'Ask about this report')}
-      </h4>
       <p className="text-[13px] text-newTableText">
         {t(
           'performance_chat_description',
@@ -111,13 +127,14 @@ const PerformanceChatShell: FC<{ report: PerformanceReport }> = ({
             '--copilot-kit-background-color': 'var(--new-bg-color)',
           } as CopilotKitCSSProperties
         }
-        className="agent h-[520px] overflow-hidden rounded-[8px] border border-newTableBorder bg-newBgColorInner"
+        className="agent agent--inline overflow-hidden rounded-[8px] border border-newTableBorder bg-newBgColorInner"
       >
         <CopilotChat
-          className="h-full w-full"
+          className="w-full"
           labels={{
             title: t('your_assistant', 'Your Assistant'),
-            initial: t(
+            initial: REPORT_MESSAGE_ID,
+            placeholder: t(
               'performance_chat_initial',
               'Ask me about this report, or tell me what you would like to change.'
             ),
@@ -126,7 +143,7 @@ const PerformanceChatShell: FC<{ report: PerformanceReport }> = ({
           // making suggestions of its own with extra AI calls.
           suggestions={suggestions}
           onInProgress={setInProgress}
-          AssistantMessage={FollowUpsAssistantMessage}
+          AssistantMessage={ReportAssistantMessage}
         />
       </div>
     </div>

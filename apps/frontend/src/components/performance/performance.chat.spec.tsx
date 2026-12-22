@@ -38,6 +38,17 @@ jest.mock('@gitroom/frontend/components/agents/agent.load.messages', () => ({
   },
 }));
 
+jest.mock(
+  '@gitroom/frontend/components/performance/performance.sections',
+  () => ({
+    PerformanceReportMessage: (props: any) => (
+      <div data-testid="report-message">
+        {props.report.status}: {props.report.report?.headline}
+      </div>
+    ),
+  })
+);
+
 jest.mock('@gitroom/react/helpers/variable.context', () => ({
   useVariables: () => ({ backendUrl: 'https://api.example' }),
 }));
@@ -144,6 +155,46 @@ describe('PerformanceChat', () => {
     expect(loadMessages).toHaveBeenCalledWith({
       id: '0b0f6a9c-1111-5222-a333-444455556666',
     });
+  });
+
+  it('opens the conversation with the report as the first message', () => {
+    renderChat();
+    const first = { id: chatProps.labels.initial, role: 'assistant' };
+    const { getByTestId, queryByTestId } = render(
+      <chatProps.AssistantMessage
+        isLoading={false}
+        isGenerating={false}
+        message={{ ...first, content: first.id }}
+      />
+    );
+
+    expect(getByTestId('report-message').textContent).toBe('READY: Post less.');
+    expect(queryByTestId('assistant-message')).toBeNull();
+  });
+
+  it('says in that first message that a report is still being written', () => {
+    render(
+      <PerformanceChat
+        report={{ ...report(), status: 'PENDING', report: null }}
+        integrationId="channel-1"
+        days={30}
+        timezone="America/New_York"
+      />
+    );
+    const { getByTestId } = render(
+      <chatProps.AssistantMessage
+        isLoading={false}
+        isGenerating={false}
+        message={{
+          id: chatProps.labels.initial,
+          role: 'assistant',
+          content: chatProps.labels.initial,
+        }}
+      />
+    );
+
+    expect(getByTestId('report-message').textContent).toBe('PENDING: ');
+    expect(chatProps.suggestions).toEqual([]);
   });
 
   it("starts with the report's follow-up prompts", () => {

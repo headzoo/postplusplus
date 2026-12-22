@@ -45,7 +45,7 @@ A post that fits two kinds is counted once, in this order: quote post, video, im
 
 **What to change** is a report written by AI from the numbers on the page, a sample of your posts, the channel's strategy and its attached [Docs](/help/docs).
 
-1. Click **Write the report**. It takes about a minute.
+1. Click **Write the report**. It takes about a minute. The report arrives as the assistant's first message in the chat on that card.
 2. Read **What the numbers say**, then **What to change, in order**. Each change names the numbers behind it.
 3. **What this cannot show** lists what the numbers leave out.
 
@@ -53,7 +53,7 @@ A report is written only when you click the button. You can write one for each p
 
 ## Ask about the report
 
-Under a written report is **Ask about this report**, a chat with the Post++ assistant. It has read the report, the numbers behind it and the sample of posts, so you can ask what a finding means, which posts did worst, or how to carry out a change.
+The report is the first message of a chat with the Post++ assistant, so you ask about it right under it, in the same conversation. The assistant has read the report, the numbers behind it and the sample of posts, so you can ask what a finding means, which posts did worst, or how to carry out a change.
 
 - **Prompt buttons.** The chat starts with a few prompts that come from the report's changes. After each answer the assistant offers new ones that follow from what it just said. Click one to send it, or type your own.
 - **Schedule changes.** The assistant can change a [Pipeline's weekly schedule](/help/pipelines#weekly-schedule), for example to post less or at other times. It first shows the schedule now and the one it proposes, in the Pipeline's timezone, and changes it only after you agree. Posts a slot has already picked up, about a day ahead, keep their old time.

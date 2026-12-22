@@ -765,6 +765,19 @@ html[dir='rtl'] [dir='ltr'] {
       padding-top: 0 !important;
     }
   }
+
+  // A chat inside a page (the Performance report): it grows with its
+  // messages and the page scrolls, so a long first message reads from the top.
+  &.agent--inline {
+    .copilotKitMessages {
+      flex: 0 0 auto;
+      overflow: visible;
+    }
+
+    .copilotKitInputContainer {
+      padding-bottom: 16px !important;
+    }
+  }
 }
 .rm-bg .b2 {
   padding-top: 0 !important;
