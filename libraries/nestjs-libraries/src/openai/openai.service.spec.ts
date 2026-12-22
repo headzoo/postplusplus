@@ -180,6 +180,55 @@ describe('OpenaiService.generatePerformanceReport', () => {
     expect(request.response_format.json_schema.name).toBe('performanceReport');
   });
 
+  it('asks for a schema OpenAI accepts: no piped or transformed fields', async () => {
+    mockChatParse.mockResolvedValue({
+      choices: [
+        {
+          message: {
+            parsed: { headline: 'x', findings: [], changes: [], limits: [] },
+          },
+        },
+      ],
+    });
+    await service.generatePerformanceReport(input, 'gpt-5.2');
+    const schema = JSON.stringify(
+      mockChatParse.mock.calls[0][0].response_format.json_schema.schema
+    );
+    // OpenAI answers 400 "'allOf' is not permitted" for these.
+    expect(schema).not.toMatch(/allOf|anyOf|minLength|maxLength|maxItems/);
+  });
+
+  it('trims an answer that runs long and keeps it', async () => {
+    mockChatParse.mockResolvedValue({
+      choices: [
+        {
+          message: {
+            parsed: {
+              headline: `  ${'h'.repeat(400)}  `,
+              findings: Array.from({ length: 10 }, (_, index) => ({
+                title: `Finding ${index}`,
+                detail: 'd'.repeat(900),
+              })),
+              changes: [
+                { title: 'Post less', detail: 'Three a day.', evidence: '' },
+                { title: ' ', detail: 'No title.', evidence: 'none' },
+              ],
+              limits: ['', 'One collection a day.'],
+            },
+          },
+        },
+      ],
+    });
+    const report = await service.generatePerformanceReport(input, 'gpt-5.2');
+    expect(report.headline).toHaveLength(280);
+    expect(report.findings).toHaveLength(8);
+    expect(report.findings[0].detail).toHaveLength(700);
+    expect(report.changes).toEqual([
+      { title: 'Post less', detail: 'Three a day.', evidence: '' },
+    ]);
+    expect(report.limits).toEqual(['One collection a day.']);
+  });
+
   it('fails when the model returns nothing', async () => {
     mockChatParse.mockResolvedValue({
       choices: [{ message: { parsed: null } }],

@@ -48,29 +48,52 @@ const TriageRerankResponse = z.object({
   ),
 });
 
+// The shape the model is asked for. It is kept to plain strings, arrays and
+// objects: OpenAI refuses a strict schema that holds a piped or transformed
+// field ("'allOf' is not permitted"). Lengths are trimmed after the answer
+// arrives, in trimPerformanceReport, so a paid answer is never thrown away
+// for running long.
 const PerformanceReportResponse = z.object({
-  headline: truncateString(280).pipe(z.string().min(1)),
-  findings: z
-    .array(
-      z.object({
-        title: truncateString(120).pipe(z.string().min(1)),
-        detail: truncateString(700).pipe(z.string().min(1)),
-      })
-    )
-    .max(8),
-  changes: z
-    .array(
-      z.object({
-        title: truncateString(120).pipe(z.string().min(1)),
-        detail: truncateString(700).pipe(z.string().min(1)),
-        evidence: truncateString(400).pipe(z.string().min(1)),
-      })
-    )
-    .max(8),
-  limits: z.array(truncateString(280)).max(6),
+  headline: z.string(),
+  findings: z.array(z.object({ title: z.string(), detail: z.string() })),
+  changes: z.array(
+    z.object({
+      title: z.string(),
+      detail: z.string(),
+      evidence: z.string(),
+    })
+  ),
+  limits: z.array(z.string()),
 });
 
 export type PerformanceReport = z.infer<typeof PerformanceReportResponse>;
+
+const trimText = (value: string, max: number) => value.trim().slice(0, max);
+
+const trimPerformanceReport = (
+  report: PerformanceReport
+): PerformanceReport => ({
+  headline: trimText(report.headline, 280),
+  findings: report.findings
+    .map((finding) => ({
+      title: trimText(finding.title, 120),
+      detail: trimText(finding.detail, 700),
+    }))
+    .filter((finding) => finding.title && finding.detail)
+    .slice(0, 8),
+  changes: report.changes
+    .map((change) => ({
+      title: trimText(change.title, 120),
+      detail: trimText(change.detail, 700),
+      evidence: trimText(change.evidence, 400),
+    }))
+    .filter((change) => change.title && change.detail)
+    .slice(0, 8),
+  limits: report.limits
+    .map((limit) => trimText(limit, 280))
+    .filter(Boolean)
+    .slice(0, 6),
+});
 
 export type PerformanceReportInput = {
   channel: { name: string; provider: string };
@@ -633,9 +656,9 @@ If channel documents are missing, score conservatively from general profile qual
 Use only the supplied numbers, sample posts, strategy and channel documents. Every number you quote must appear in the input. Never invent a figure, a post or a trend.
 "numbers" holds the measured results for the window: totals, per-week or per-day results, results by kind of post, length, time of day, day of week and source, the top posts, who liked the posts, and who the channel replied to. "posts" is a sample: the best, the weakest and a spread of the rest.
 headline: one or two sentences with the main point.
-findings: what the numbers say, most important first. Compare medians, not totals, when a few posts are far above the rest. Say when a difference is too small or rests on too few posts to mean anything.
-changes: what to do differently, in order of likely effect on reach. Each one is a concrete action for this channel, with the evidence for it from the input. Read the sample posts to judge topics and tone, and say which kinds of post to make more or fewer of. Say when a suggestion is your inference and not a measured result.
-limits: what this data cannot show.
+findings: what the numbers say, most important first, eight at most. Compare medians, not totals, when a few posts are far above the rest. Say when a difference is too small or rests on too few posts to mean anything.
+changes: what to do differently, in order of likely effect on reach, eight at most. Each one is a concrete action for this channel, with the evidence for it from the input. Read the sample posts to judge topics and tone, and say which kinds of post to make more or fewer of. Say when a suggestion is your inference and not a measured result.
+limits: what this data cannot show, six at most.
 Write plainly, in short sentences, for the channel's owner. No hype and no filler. Do not infer private traits about people.`,
           },
           {
@@ -652,6 +675,10 @@ Write plainly, in short sentences, for the channel's owner. No hype and no fille
     if (!parsed) {
       throw new Error('Empty performance report');
     }
-    return parsed;
+    const report = trimPerformanceReport(parsed);
+    if (!report.headline) {
+      throw new Error('Empty performance report');
+    }
+    return report;
   }
 }
