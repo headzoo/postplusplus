@@ -69,6 +69,7 @@ export const ChartSocial: FC<{
   valueMode?: AnalyticsValueMode;
   clickable?: boolean;
   onPointClick?: (point: TotalList) => void;
+  maxBuckets?: number;
 }> = (props) => {
   const {
     data,
@@ -76,12 +77,13 @@ export const ChartSocial: FC<{
     valueMode = 'sum',
     clickable = false,
     onPointClick,
+    maxBuckets,
   } = props;
   const [mode] = useCookie('mode', 'dark');
 
   const list = useMemo(
-    () => downsampleAnalyticsPoints(data, valueMode),
-    [data, valueMode]
+    () => downsampleAnalyticsPoints(data, valueMode, maxBuckets),
+    [data, valueMode, maxBuckets]
   );
 
   const hasNegativeValues = useMemo(

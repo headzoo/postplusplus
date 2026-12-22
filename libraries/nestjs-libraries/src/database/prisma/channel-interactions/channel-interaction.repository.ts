@@ -1773,6 +1773,91 @@ export class ChannelInteractionRepository {
     return { followerSync, subscriptions };
   }
 
+  /**
+   * Inbound likes in a window, counted per person, most likes first.
+   */
+  async getPerformanceInboundLikers(
+    organizationId: string,
+    integrationId: string,
+    from: Date,
+    to: Date,
+    take: number
+  ) {
+    const rows =
+      await this._dailyAggregate.model.channelInteractionEvent.groupBy({
+        by: ['counterpartyExternalId'],
+        where: {
+          organizationId,
+          integrationId,
+          kind: ChannelInteractionKind.LIKE,
+          direction: ChannelInteractionDirection.INBOUND,
+          eventAt: { gte: from, lt: to },
+        },
+        _count: { _all: true },
+        orderBy: [
+          { _count: { counterpartyExternalId: 'desc' } },
+          { counterpartyExternalId: 'asc' },
+        ],
+        take,
+      });
+    return rows.map((row) => ({
+      externalId: row.counterpartyExternalId,
+      likes: row._count._all,
+    }));
+  }
+
+  /**
+   * Replies in a window, both directions, oldest first.
+   */
+  getPerformanceReplies(
+    organizationId: string,
+    integrationId: string,
+    from: Date,
+    to: Date,
+    take: number
+  ) {
+    return this._dailyAggregate.model.channelInteractionEvent.findMany({
+      where: {
+        organizationId,
+        integrationId,
+        kind: ChannelInteractionKind.REPLY,
+        eventAt: { gte: from, lt: to },
+      },
+      select: {
+        counterpartyExternalId: true,
+        direction: true,
+        eventAt: true,
+        conversationExternalId: true,
+      },
+      orderBy: [{ eventAt: 'asc' }, { id: 'asc' }],
+      take,
+    });
+  }
+
+  getPerformanceAudienceMembers(
+    organizationId: string,
+    integrationId: string,
+    externalIds: string[]
+  ) {
+    if (!externalIds.length) return Promise.resolve([]);
+    return this._dailyAggregate.model.channelAudienceMember.findMany({
+      where: {
+        organizationId,
+        integrationId,
+        externalId: { in: externalIds },
+      },
+      select: {
+        externalId: true,
+        name: true,
+        username: true,
+        picture: true,
+        profileUrl: true,
+        followersCount: true,
+        membershipState: true,
+      },
+    });
+  }
+
   async listDueRelationshipGradeCandidates(
     snapshotAt: Date,
     after?: string,

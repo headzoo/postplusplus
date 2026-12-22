@@ -135,6 +135,7 @@ The `Organization` model is central and relates to many areas:
 - Posts, media, sets, signatures, and webhooks.
 - Pipelines and autopost.
 - Followers, channel interactions, channel analytics, and relationship grades.
+- Channel performance: `ChannelAnalyticsPost` keeps one row per collected post (when it was published, its text, media, link and quote facts, and its latest lifetime numbers), and `ChannelPerformanceReport` keeps each written report with the input it was written from.
 - Logs for posts and webhooks.
 
 When adding an organization-scoped model, add indexes for the organization key and any high-cardinality query filters used by list endpoints.

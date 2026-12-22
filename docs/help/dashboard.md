@@ -1,6 +1,6 @@
 # Dashboard
 
-The Dashboard is your home screen for channel performance. Open it by clicking the Post++ logo. It shows analytics for **one connected channel at a time**—not your post schedule. For planning and publishing, use the [Calendar](/help/calendar).
+The Dashboard is your home screen for channel performance. Open it by clicking the Post++ logo. It shows analytics for **one connected channel at a time**—not your post schedule. For planning and publishing, use the [Calendar](/help/calendar). For what kinds of post do best and what to change, use [Performance](/help/performance).
 
 ## What the Dashboard shows
 

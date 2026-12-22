@@ -1,0 +1,772 @@
+jest.mock('@gitroom/nestjs-libraries/integrations/integration.manager', () => ({
+  IntegrationManager: class IntegrationManager {},
+  socialIntegrationList: [],
+}));
+jest.mock('@gitroom/nestjs-libraries/openai/openai.service', () => ({
+  OpenaiService: class OpenaiService {},
+}));
+jest.mock(
+  '@gitroom/nestjs-libraries/database/prisma/context-documents/context-document.service',
+  () => ({ ContextDocumentService: class ContextDocumentService {} })
+);
+jest.mock(
+  '@gitroom/nestjs-libraries/database/prisma/channel-interactions/channel-interaction.repository',
+  () => ({
+    ChannelInteractionRepository: class ChannelInteractionRepository {},
+  })
+);
+
+jest.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({
+  ioRedis: {
+    set: jest.fn(),
+    del: jest.fn(),
+  },
+}));
+
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+} from '@nestjs/common';
+import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
+import {
+  ChannelPerformance,
+  ChannelPerformanceService,
+} from './channel-performance.service';
+
+const decimal = (value: number) => ({ toNumber: () => value });
+const now = new Date('2026-12-21T18:00:00.000Z');
+
+const post = (
+  id: string,
+  publishedAt: string,
+  likes: number,
+  impressions: number,
+  facts: Record<string, unknown> = {}
+) => ({
+  externalPostId: id,
+  publishedAt: new Date(publishedAt),
+  url: `https://x.com/i/status/${id}`,
+  content: `post ${id}`,
+  media: [],
+  hasLink: false,
+  quotedExternalPostId: null,
+  metrics: {
+    like_count: likes,
+    impression_count: impressions,
+    reply_count: 1,
+    retweet_count: 2,
+    quote_count: 0,
+    bookmark_count: 0,
+  },
+  ...facts,
+});
+
+const channel = {
+  id: 'integration',
+  name: 'Sean',
+  type: 'social',
+  disabled: false,
+  deletedAt: null as Date | null,
+  internalId: 'me',
+  providerIdentifier: 'x',
+  strategyId: 'grow_audience',
+};
+
+const createHarness = () => {
+  const repository = {
+    getPerformanceChannel: jest.fn().mockResolvedValue(channel),
+    getPerformancePosts: jest.fn().mockResolvedValue([]),
+    getPerformancePostSources: jest.fn().mockResolvedValue([]),
+    countPerformancePosts: jest.fn().mockResolvedValue(0),
+    getDailyPoints: jest.fn().mockResolvedValue([]),
+    getSyncState: jest.fn().mockResolvedValue(null),
+    getLatestPerformanceReport: jest.fn().mockResolvedValue(null),
+    getPerformanceReport: jest.fn(),
+    createPerformanceReport: jest.fn(),
+    completePerformanceReport: jest.fn(),
+    failPerformanceReport: jest.fn(),
+  };
+  const interactions = {
+    getPerformanceInboundLikers: jest.fn().mockResolvedValue([]),
+    getPerformanceReplies: jest.fn().mockResolvedValue([]),
+    getPerformanceAudienceMembers: jest.fn().mockResolvedValue([]),
+    getInteractionTracking: jest.fn().mockResolvedValue({ subscriptions: [] }),
+  };
+  const manager = {
+    getPerformanceIntegrations: jest.fn().mockReturnValue(['x']),
+  };
+  const openai = { generatePerformanceReport: jest.fn() };
+  const documents = {
+    listAttachedDocumentsForIntegration: jest.fn().mockResolvedValue([]),
+  };
+  const start = jest.fn().mockResolvedValue({});
+  const temporal = {
+    client: { getRawClient: () => ({ workflow: { start } }) },
+  };
+  const service = new ChannelPerformanceService(
+    repository as any,
+    interactions as any,
+    manager as any,
+    openai as any,
+    documents as any,
+    temporal as any
+  );
+  return { service, repository, interactions, manager, openai, start };
+};
+
+const load = async (
+  harness: ReturnType<typeof createHarness>,
+  days: 7 | 30 | 90 = 30
+) =>
+  (await harness.service.getPerformance(
+    'org',
+    'integration',
+    days,
+    'America/New_York',
+    now
+  )) as ChannelPerformance;
+
+describe('ChannelPerformanceService', () => {
+  beforeEach(() => {
+    (ioRedis.set as jest.Mock).mockReset().mockResolvedValue('OK');
+    (ioRedis.del as jest.Mock).mockReset().mockResolvedValue(1);
+  });
+
+  it('says a channel is unavailable when its provider keeps no post facts', async () => {
+    const harness = createHarness();
+    harness.manager.getPerformanceIntegrations.mockReturnValue([]);
+    await expect(
+      harness.service.getPerformance('org', 'integration', 30, 'UTC', now)
+    ).resolves.toEqual({
+      available: false,
+      integrationId: 'integration',
+      days: 30,
+    });
+    expect(harness.repository.getPerformancePosts).not.toHaveBeenCalled();
+  });
+
+  it('rejects a window or a timezone it does not know', async () => {
+    const harness = createHarness();
+    await expect(
+      harness.service.getPerformance(
+        'org',
+        'integration',
+        14 as any,
+        'UTC',
+        now
+      )
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      harness.service.getPerformance(
+        'org',
+        'integration',
+        30,
+        'Nowhere/Land',
+        now
+      )
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('reads the window in the viewer timezone and splits off the period before', async () => {
+    const harness = createHarness();
+    harness.repository.getPerformancePosts.mockResolvedValue([
+      post('before', '2026-11-20T15:00:00.000Z', 40, 400),
+      post('a', '2026-12-01T15:00:00.000Z', 10, 100),
+      post('b', '2026-12-20T15:00:00.000Z', 30, 300),
+      post('c', '2026-12-21T15:00:00.000Z', 20, 200),
+    ]);
+    const performance = await load(harness);
+
+    // 30 days ending today, from local midnight in New York (UTC-5).
+    expect(performance.from).toBe('2026-11-22T05:00:00.000Z');
+    expect(harness.repository.getPerformancePosts).toHaveBeenCalledWith(
+      'org',
+      'integration',
+      new Date('2026-10-23T04:00:00.000Z'),
+      now
+    );
+    expect(performance.summary).toMatchObject({
+      posts: 3,
+      postsPerDay: 0.1,
+      medianLikes: 20,
+      medianImpressions: 200,
+      totalLikes: 60,
+      totalImpressions: 600,
+      bestLikes: 30,
+      totalReplies: 3,
+      totalReposts: 6,
+    });
+    expect(performance.previous).toMatchObject({ posts: 1, medianLikes: 40 });
+  });
+
+  it('counts whole weeks back from today, oldest first', async () => {
+    const harness = createHarness();
+    harness.repository.getPerformancePosts.mockResolvedValue([
+      post('old', '2026-11-23T15:00:00.000Z', 5, 50),
+      post('a', '2026-12-10T15:00:00.000Z', 10, 100),
+      post('b', '2026-12-20T15:00:00.000Z', 30, 300),
+      post('c', '2026-12-21T15:00:00.000Z', 20, 200),
+    ]);
+    const performance = await load(harness);
+
+    expect(performance.periodUnit).toBe('week');
+    expect(
+      performance.periods.map((period) => [
+        period.start,
+        period.end,
+        period.posts,
+        period.medianLikes,
+      ])
+    ).toEqual([
+      ['2026-11-24', '2026-11-30', 0, 0],
+      ['2026-12-01', '2026-12-07', 0, 0],
+      ['2026-12-08', '2026-12-14', 1, 10],
+      ['2026-12-15', '2026-12-21', 2, 25],
+    ]);
+  });
+
+  it('uses days for a 7 day window', async () => {
+    const harness = createHarness();
+    const performance = await load(harness, 7);
+    expect(performance.periodUnit).toBe('day');
+    expect(performance.periods.map((period) => period.start)).toEqual([
+      '2026-12-15',
+      '2026-12-16',
+      '2026-12-17',
+      '2026-12-18',
+      '2026-12-19',
+      '2026-12-20',
+      '2026-12-21',
+    ]);
+  });
+
+  it('sorts posts into kinds, lengths, local hours, weekdays and sources', async () => {
+    const harness = createHarness();
+    harness.repository.getPerformancePosts.mockResolvedValue([
+      post('text', '2026-12-21T15:10:00.000Z', 50, 500),
+      post('image', '2026-12-20T15:00:00.000Z', 10, 100, { media: ['image'] }),
+      post('video', '2026-12-20T16:00:00.000Z', 7, 70, {
+        media: ['image', 'video'],
+      }),
+      post('link', '2026-12-20T17:00:00.000Z', 4, 40, { hasLink: true }),
+      post('quote', '2026-12-20T02:00:00.000Z', 6, 60, {
+        quotedExternalPostId: 'other',
+        media: ['image'],
+        content: 'x'.repeat(300),
+      }),
+    ]);
+    harness.repository.getPerformancePostSources.mockResolvedValue([
+      {
+        releaseId: 'text',
+        creationMethod: 'WEB',
+        pipelineQueueItem: { pipeline: { id: 'p1', name: 'Funny' } },
+      },
+      { releaseId: 'image', creationMethod: 'WEB', pipelineQueueItem: null },
+      {
+        releaseId: 'video',
+        creationMethod: 'PLATFORM',
+        pipelineQueueItem: null,
+      },
+    ]);
+    const performance = await load(harness);
+
+    expect(performance.kinds.map((kind) => [kind.key, kind.posts])).toEqual([
+      ['text', 1],
+      ['image', 1],
+      ['video', 1],
+      ['link', 1],
+      ['quote', 1],
+    ]);
+    expect(performance.lengths.map((length) => length.key)).toEqual([
+      'short',
+      'long',
+    ]);
+    // 15:10 UTC is 10:10 in New York; 02:00 UTC is 21:00 the evening before.
+    expect(performance.hours.map((hour) => [hour.key, hour.posts])).toEqual([
+      ['9', 3],
+      ['12', 1],
+      ['21', 1],
+    ]);
+    expect(performance.weekdays.map((day) => [day.key, day.posts])).toEqual([
+      ['0', 3],
+      ['1', 1],
+      ['6', 1],
+    ]);
+    expect(
+      performance.sources.map((source) => [
+        source.key,
+        source.label,
+        source.posts,
+      ])
+    ).toEqual([
+      ['platform', undefined, 3],
+      ['direct', undefined, 1],
+      ['pipeline:p1', 'Funny', 1],
+    ]);
+    expect(performance.topPosts[0]).toMatchObject({
+      externalPostId: 'text',
+      kind: 'text',
+      likes: 50,
+      source: { key: 'pipeline:p1', label: 'Funny' },
+    });
+  });
+
+  it('measures how much of the likes come from the same few people', async () => {
+    const harness = createHarness();
+    harness.interactions.getPerformanceInboundLikers.mockResolvedValue([
+      { externalId: 'fan', likes: 60 },
+      { externalId: 'friend', likes: 30 },
+      { externalId: 'stranger', likes: 10 },
+    ]);
+    harness.interactions.getPerformanceAudienceMembers.mockResolvedValue([
+      {
+        externalId: 'fan',
+        name: 'Fan',
+        username: 'fan',
+        picture: null,
+        profileUrl: null,
+        followersCount: 120,
+        membershipState: 'FOLLOWER',
+      },
+      {
+        externalId: 'stranger',
+        name: null,
+        username: null,
+        picture: null,
+        profileUrl: null,
+        followersCount: null,
+        membershipState: 'NOT_FOLLOWER',
+      },
+    ]);
+    const { likers } = await load(harness);
+
+    expect(likers).toMatchObject({
+      totalLikes: 100,
+      people: 3,
+      top10Share: 100,
+      // 10 of the 70 likes whose sender is known to follow or not.
+      nonFollowerShare: 14.3,
+    });
+    expect(likers.top[0]).toMatchObject({
+      externalId: 'fan',
+      count: 60,
+      follower: true,
+      followersCount: 120,
+    });
+    expect(likers.top[1].follower).toBeNull();
+  });
+
+  it('reports who was replied to, their size, and how often they answered', async () => {
+    const harness = createHarness();
+    const reply = (
+      person: string,
+      direction: 'INBOUND' | 'OUTBOUND',
+      at: string,
+      conversation: string | null = null
+    ) => ({
+      counterpartyExternalId: person,
+      direction,
+      eventAt: new Date(at),
+      conversationExternalId: conversation,
+    });
+    harness.interactions.getPerformanceReplies.mockResolvedValue([
+      reply('me', 'OUTBOUND', '2026-12-10T10:00:00.000Z', 'thread'),
+      reply('big', 'OUTBOUND', '2026-12-10T10:00:00.000Z', 'c1'),
+      reply('big', 'INBOUND', '2026-12-10T11:00:00.000Z', 'c1'),
+      reply('big', 'OUTBOUND', '2026-12-11T10:00:00.000Z', 'c2'),
+      reply('big', 'INBOUND', '2026-12-11T11:00:00.000Z', 'c9'),
+      reply('small', 'INBOUND', '2026-12-12T09:00:00.000Z', 'c3'),
+      reply('small', 'OUTBOUND', '2026-12-12T10:00:00.000Z', 'c3'),
+      reply('small', 'OUTBOUND', '2026-12-08T10:00:00.000Z'),
+      reply('small', 'OUTBOUND', '2026-12-01T10:00:00.000Z'),
+    ]);
+    harness.interactions.getPerformanceAudienceMembers.mockResolvedValue([
+      {
+        externalId: 'big',
+        name: 'Big',
+        username: 'big',
+        picture: null,
+        profileUrl: null,
+        followersCount: 250_000,
+        membershipState: 'UNKNOWN',
+      },
+    ]);
+    const { replies } = await load(harness);
+
+    expect(replies.total).toBe(5);
+    expect(replies.people).toBe(2);
+    // Answered: big in c1, and small within a week of the Dec 8 reply that
+    // named no conversation. Not answered: c2 (the answer was in another
+    // conversation), c3 (the answer came first) and Dec 1 (over a week).
+    expect(replies.replyBackRate).toBe(40);
+    expect(
+      replies.top.map((person) => [person.externalId, person.count])
+    ).toEqual([
+      ['small', 3],
+      ['big', 2],
+    ]);
+    expect(replies.bySize).toEqual([
+      { key: 'over_100k', replies: 2, people: 1 },
+      { key: 'unknown', replies: 3, people: 1 },
+    ]);
+  });
+
+  it('reports followers and what has been collected', async () => {
+    const harness = createHarness();
+    harness.repository.countPerformancePosts.mockResolvedValue(42);
+    harness.repository.getSyncState.mockResolvedValue({
+      lastSuccessfulSnapshotAt: new Date('2026-12-21T06:00:00.000Z'),
+      nextAttemptAt: new Date(0),
+      requestedWindowDays: 180,
+    });
+    harness.repository.getDailyPoints.mockResolvedValue([
+      { metricKey: 'followers', value: decimal(650) },
+      { metricKey: 'followers', value: decimal(659) },
+      { metricKey: 'like_count', value: decimal(3) },
+    ]);
+    const performance = await load(harness);
+
+    expect(performance.summary.followers).toEqual({ current: 659, change: 9 });
+    expect(performance.coverage).toEqual({
+      lastSnapshotAt: '2026-12-21T06:00:00.000Z',
+      collectedPosts: 42,
+      captureQueued: true,
+      deepCaptureQueued: true,
+      interactionsTrackedSince: null,
+    });
+  });
+
+  describe('reports', () => {
+    const snapshotAt = new Date('2026-12-21T06:00:00.000Z');
+
+    it('refuses a second report on the same numbers', async () => {
+      const harness = createHarness();
+      harness.repository.countPerformancePosts.mockResolvedValue(5);
+      harness.repository.getSyncState.mockResolvedValue({
+        lastSuccessfulSnapshotAt: snapshotAt,
+      });
+      harness.repository.getLatestPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'READY',
+        snapshotAt,
+        createdAt: now,
+      });
+      await expect(
+        harness.service.requestReport(
+          'org',
+          'user',
+          'integration',
+          30,
+          'UTC',
+          now
+        )
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(harness.repository.createPerformanceReport).not.toHaveBeenCalled();
+      expect(harness.start).not.toHaveBeenCalled();
+    });
+
+    it('refuses a report before any post is collected', async () => {
+      const harness = createHarness();
+      await expect(
+        harness.service.requestReport(
+          'org',
+          'user',
+          'integration',
+          30,
+          'UTC',
+          now
+        )
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(harness.start).not.toHaveBeenCalled();
+    });
+
+    it('returns the report already being written', async () => {
+      const harness = createHarness();
+      harness.repository.countPerformancePosts.mockResolvedValue(5);
+      harness.repository.getLatestPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'PENDING',
+        snapshotAt: null,
+        createdAt: new Date(now.getTime() - 60_000),
+        windowDays: 30,
+        model: 'gpt-5.2',
+      });
+      const result = await harness.service.requestReport(
+        'org',
+        'user',
+        'integration',
+        30,
+        'UTC',
+        now
+      );
+      expect(result.report.id).toBe('report');
+      expect(harness.start).not.toHaveBeenCalled();
+    });
+
+    it('creates a pending report and starts its workflow', async () => {
+      const harness = createHarness();
+      harness.repository.countPerformancePosts.mockResolvedValue(5);
+      harness.repository.getSyncState.mockResolvedValue({
+        lastSuccessfulSnapshotAt: snapshotAt,
+      });
+      harness.repository.createPerformanceReport.mockImplementation(
+        async (data) => ({
+          id: 'new-report',
+          status: 'PENDING',
+          createdAt: new Date(),
+          report: null,
+          error: null,
+          ...data,
+        })
+      );
+      const result = await harness.service.requestReport(
+        'org',
+        'user',
+        'integration',
+        30,
+        'America/New_York',
+        now
+      );
+
+      expect(harness.repository.createPerformanceReport).toHaveBeenCalledWith({
+        organizationId: 'org',
+        integrationId: 'integration',
+        windowDays: 30,
+        model: 'gpt-5.2',
+        snapshotAt,
+        requestedByUserId: 'user',
+      });
+      expect(harness.start).toHaveBeenCalledWith(
+        'channelPerformanceReportWorkflowV1',
+        {
+          workflowId: 'channel-performance-report-new-report',
+          args: [
+            {
+              organizationId: 'org',
+              reportId: 'new-report',
+              timezone: 'America/New_York',
+            },
+          ],
+          taskQueue: 'main',
+          workflowExecutionTimeout: 15 * 60 * 1000,
+          typedSearchAttributes: expect.anything(),
+        }
+      );
+      expect(ioRedis.set).toHaveBeenCalledWith(
+        'performance-report-request:org:integration:30',
+        '1',
+        'EX',
+        300,
+        'NX'
+      );
+      expect(result.report).toMatchObject({
+        id: 'new-report',
+        status: 'PENDING',
+        current: false,
+      });
+    });
+
+    it('writes a pending report from the numbers and a sample of posts', async () => {
+      const harness = createHarness();
+      harness.repository.getPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'PENDING',
+        integrationId: 'integration',
+        windowDays: 30,
+        model: 'gpt-5.2',
+        createdAt: new Date(),
+      });
+      harness.repository.getPerformancePosts.mockResolvedValue([
+        post('a', new Date(Date.now() - 3 * 86_400_000).toISOString(), 10, 100),
+        post('b', new Date(Date.now() - 2 * 86_400_000).toISOString(), 30, 300),
+      ]);
+      const written = {
+        headline: 'Post less.',
+        findings: [],
+        changes: [],
+        limits: [],
+      };
+      harness.openai.generatePerformanceReport.mockResolvedValue(written);
+
+      await expect(
+        harness.service.generateReport('org', 'report', 'UTC')
+      ).resolves.toEqual({ generated: true });
+
+      const [input, model] =
+        harness.openai.generatePerformanceReport.mock.calls[0];
+      expect(model).toBe('gpt-5.2');
+      expect(input.channel).toEqual({ name: 'Sean', provider: 'x' });
+      expect(input.strategy.id).toBe('grow_audience');
+      expect(input.numbers.summary.posts).toBe(2);
+      expect(input.posts.map((item: { id: string }) => item.id)).toEqual([
+        'b',
+        'a',
+      ]);
+      expect(harness.repository.completePerformanceReport).toHaveBeenCalledWith(
+        'org',
+        'report',
+        input,
+        written
+      );
+    });
+
+    it('lets only one of two requests made together start a report', async () => {
+      const harness = createHarness();
+      harness.repository.countPerformancePosts.mockResolvedValue(5);
+      (ioRedis.set as jest.Mock).mockResolvedValue(null);
+      await expect(
+        harness.service.requestReport(
+          'org',
+          'user',
+          'integration',
+          30,
+          'UTC',
+          now
+        )
+      ).rejects.toBeInstanceOf(HttpException);
+      expect(harness.repository.createPerformanceReport).not.toHaveBeenCalled();
+      expect(harness.start).not.toHaveBeenCalled();
+    });
+
+    it('closes a request that never finished before starting a new one', async () => {
+      const harness = createHarness();
+      harness.repository.countPerformancePosts.mockResolvedValue(5);
+      harness.repository.getLatestPerformanceReport.mockResolvedValue({
+        id: 'stuck',
+        status: 'PENDING',
+        snapshotAt: null,
+        createdAt: new Date(now.getTime() - 16 * 60_000),
+      });
+      harness.repository.createPerformanceReport.mockResolvedValue({
+        id: 'new-report',
+        status: 'PENDING',
+        createdAt: now,
+        windowDays: 30,
+        model: 'gpt-5.2',
+        snapshotAt: null,
+        report: null,
+        error: null,
+      });
+      await harness.service.requestReport(
+        'org',
+        'user',
+        'integration',
+        30,
+        'UTC',
+        now
+      );
+      expect(harness.repository.failPerformanceReport).toHaveBeenCalledWith(
+        'org',
+        'stuck',
+        expect.any(String)
+      );
+      expect(harness.start).toHaveBeenCalledTimes(1);
+    });
+
+    it('marks the report failed and frees the wait when it can not be started', async () => {
+      const harness = createHarness();
+      harness.repository.countPerformancePosts.mockResolvedValue(5);
+      harness.repository.createPerformanceReport.mockResolvedValue({
+        id: 'new-report',
+        status: 'PENDING',
+        createdAt: now,
+        windowDays: 30,
+        model: 'gpt-5.2',
+        snapshotAt: null,
+        report: null,
+        error: null,
+      });
+      harness.start.mockRejectedValue(new Error('temporal is down'));
+      const result = await harness.service.requestReport(
+        'org',
+        'user',
+        'integration',
+        30,
+        'UTC',
+        now
+      );
+      expect(result.report).toMatchObject({
+        status: 'FAILED',
+        error: 'The report could not be started.',
+      });
+      expect(harness.repository.failPerformanceReport).toHaveBeenCalledWith(
+        'org',
+        'new-report',
+        'The report could not be started.'
+      );
+      expect(ioRedis.del).toHaveBeenCalledWith(
+        'performance-report-request:org:integration:30'
+      );
+    });
+
+    it('does not write a report twice, or one that waited too long', async () => {
+      const harness = createHarness();
+      const pending = {
+        id: 'report',
+        status: 'PENDING',
+        integrationId: 'integration',
+        windowDays: 30,
+        model: 'gpt-5.2',
+        createdAt: new Date(),
+      };
+      harness.repository.getPerformanceReport.mockResolvedValue(pending);
+      (ioRedis.set as jest.Mock).mockResolvedValue(null);
+      await expect(
+        harness.service.generateReport('org', 'report', 'UTC')
+      ).resolves.toEqual({ generated: false });
+
+      (ioRedis.set as jest.Mock).mockResolvedValue('OK');
+      harness.repository.getPerformanceReport.mockResolvedValue({
+        ...pending,
+        createdAt: new Date(Date.now() - 16 * 60_000),
+      });
+      await expect(
+        harness.service.generateReport('org', 'report', 'UTC')
+      ).resolves.toEqual({ generated: false });
+      expect(harness.repository.failPerformanceReport).toHaveBeenCalledWith(
+        'org',
+        'report',
+        expect.any(String)
+      );
+      expect(harness.openai.generatePerformanceReport).not.toHaveBeenCalled();
+    });
+
+    it('stores a failure on the report and does not throw', async () => {
+      const harness = createHarness();
+      harness.repository.getPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'PENDING',
+        integrationId: 'integration',
+        windowDays: 30,
+        model: 'gpt-5.2',
+        createdAt: new Date(),
+      });
+      harness.openai.generatePerformanceReport.mockRejectedValue(
+        new Error('quota exceeded')
+      );
+
+      await expect(
+        harness.service.generateReport('org', 'report', 'UTC')
+      ).resolves.toEqual({ generated: false });
+      // The provider's own words stay in the log, not on the page.
+      expect(harness.repository.failPerformanceReport).toHaveBeenCalledWith(
+        'org',
+        'report',
+        'The report could not be written. Try again.'
+      );
+    });
+
+    it('does nothing for a report that is no longer pending', async () => {
+      const harness = createHarness();
+      harness.repository.getPerformanceReport.mockResolvedValue({
+        id: 'report',
+        status: 'READY',
+      });
+      await expect(
+        harness.service.generateReport('org', 'report', 'UTC')
+      ).resolves.toEqual({ generated: false });
+      expect(harness.openai.generatePerformanceReport).not.toHaveBeenCalled();
+    });
+  });
+});

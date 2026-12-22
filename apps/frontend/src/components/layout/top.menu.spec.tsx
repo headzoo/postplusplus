@@ -67,6 +67,17 @@ describe('TopMenu conversations navigation', () => {
     expect(screen.getByText('Conversations')).toBeTruthy();
   });
 
+  it('lists Performance right after Followers', () => {
+    const MenuPaths = () => {
+      const { firstMenu } = useMenuItem();
+      return <span>{firstMenu.map(({ path }) => path).join(' ')}</span>;
+    };
+
+    render(<MenuPaths />);
+
+    expect(screen.getByText(/\/followers \/performance /)).toBeTruthy();
+  });
+
   it('marks the Conversations link active for the inbox route', () => {
     render(<TopMenu />);
 

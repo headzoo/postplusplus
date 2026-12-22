@@ -206,7 +206,17 @@ export class ChannelAnalyticsSnapshotActivity {
     try {
       const toDay = utcDay(snapshotAt);
       const fromDay = new Date(toDay);
-      const captureWindowDays = this.captureWindowDays(snapshotAt);
+      const state = await this._repository.getSyncState(
+        integration.organizationId,
+        integration.id
+      );
+      const captureWindowDays = Math.min(
+        Math.max(
+          this.captureWindowDays(snapshotAt),
+          state?.requestedWindowDays || 0
+        ),
+        MONTHLY_CAPTURE_WINDOW_DAYS
+      );
       fromDay.setUTCDate(fromDay.getUTCDate() - (captureWindowDays - 1));
       return await provider.analyticsSnapshot!.capture({
         integration: liveIntegration,

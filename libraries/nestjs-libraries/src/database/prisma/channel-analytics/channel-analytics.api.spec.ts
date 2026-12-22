@@ -3,7 +3,11 @@ jest.mock('@gitroom/nestjs-libraries/integrations/integration.manager', () => ({
   socialIntegrationList: [],
 }));
 
-import { HttpException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ChannelAnalyticsService } from './channel-analytics.service';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 
@@ -415,8 +419,34 @@ describe('ChannelAnalytics API shaping', () => {
     expect(repository.scheduleImmediateCapture).toHaveBeenCalledWith(
       'org-a',
       'integration-a',
-      new Date(0)
+      new Date(0),
+      undefined
     );
     expect(temporal.signal).toHaveBeenCalledWith('channelAnalyticsSnapshot');
+  });
+
+  it('queues a deep capture with its window, and refuses a window that is too long', async () => {
+    (ioRedis.set as jest.Mock).mockResolvedValue('OK');
+    const repository = createRepository();
+    repository.findOwnedIntegration.mockResolvedValue({
+      id: 'integration-a',
+      type: 'social',
+      disabled: false,
+      deletedAt: null,
+      providerIdentifier: 'facebook',
+    });
+    const service = createService(repository, createTemporal());
+
+    await service.requestCapture('org-a', 'integration-a', new Date(), 180);
+    expect(repository.scheduleImmediateCapture).toHaveBeenCalledWith(
+      'org-a',
+      'integration-a',
+      new Date(0),
+      180
+    );
+
+    await expect(
+      service.requestCapture('org-a', 'integration-a', new Date(), 181)
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

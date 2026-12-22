@@ -1,4 +1,5 @@
 const mockImagesGenerate = jest.fn();
+const mockChatParse = jest.fn();
 const mockImagesEdit = jest.fn();
 const mockToFile = jest.fn(
   async (_buffer: Buffer, name: string, options: { type: string }) => ({
@@ -14,6 +15,7 @@ jest.mock('openai', () => ({
       generate: mockImagesGenerate,
       edit: mockImagesEdit,
     },
+    chat: { completions: { parse: mockChatParse } },
   })),
 }));
 jest.mock('openai/uploads', () => ({ toFile: mockToFile }));
@@ -128,5 +130,62 @@ describe('OpenaiService.generateImage', () => {
     await expect(service.generateImage('A cat')).rejects.toThrow(
       'Invalid image generation response'
     );
+  });
+});
+
+describe('OpenaiService.generatePerformanceReport', () => {
+  const service = new OpenaiService();
+  const input = {
+    channel: { name: 'Sean', provider: 'x' },
+    strategy: {
+      id: 'grow_audience',
+      version: 1,
+      summary: 'Grow the audience',
+      directives: [],
+    },
+    channelDocuments: [],
+    windowDays: 30,
+    timezone: 'UTC',
+    numbers: { summary: { posts: 2 } },
+    posts: [{ id: 'a', likes: 3 }],
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('asks the given model for a structured report built from the input', async () => {
+    const report = {
+      headline: 'Post less.',
+      findings: [{ title: 'Volume', detail: 'More posts, same likes.' }],
+      changes: [
+        { title: 'Post less', detail: 'Three a day.', evidence: 'Median 10.' },
+      ],
+      limits: ['One snapshot a day.'],
+    };
+    mockChatParse.mockResolvedValue({
+      choices: [{ message: { parsed: report } }],
+    });
+
+    await expect(
+      service.generatePerformanceReport(input, 'gpt-5.2')
+    ).resolves.toEqual(report);
+
+    const request = mockChatParse.mock.calls[0][0];
+    expect(request.model).toBe('gpt-5.2');
+    expect(request.messages[1]).toEqual({
+      role: 'user',
+      content: JSON.stringify(input),
+    });
+    expect(request.response_format.json_schema.name).toBe('performanceReport');
+  });
+
+  it('fails when the model returns nothing', async () => {
+    mockChatParse.mockResolvedValue({
+      choices: [{ message: { parsed: null } }],
+    });
+    await expect(
+      service.generatePerformanceReport(input, 'gpt-5.2')
+    ).rejects.toThrow('Empty performance report');
   });
 });

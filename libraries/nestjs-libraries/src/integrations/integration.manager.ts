@@ -186,6 +186,12 @@ export class IntegrationManager {
       .map((provider) => provider.identifier);
   }
 
+  getPerformanceIntegrations() {
+    return this.getAvailableSocialIntegrations()
+      .filter((provider) => !!provider.analyticsSnapshot?.postFacts)
+      .map((provider) => provider.identifier);
+  }
+
   getPostRulesCapabilities(): {
     [providerIdentifier: string]: {
       actions: string[];

@@ -18,7 +18,7 @@ describe('ChannelAnalyticsSnapshotActivity', () => {
     token: 'token',
     tokenExpiration: null,
   } as any;
-  let repository: { listDueCandidates: jest.Mock };
+  let repository: { listDueCandidates: jest.Mock; getSyncState: jest.Mock };
   let analytics: {
     persistCapturePage: jest.Mock;
     finalizeCapture: jest.Mock;
@@ -46,7 +46,10 @@ describe('ChannelAnalyticsSnapshotActivity', () => {
     );
 
   beforeEach(() => {
-    repository = { listDueCandidates: jest.fn() };
+    repository = {
+      listDueCandidates: jest.fn(),
+      getSyncState: jest.fn().mockResolvedValue(null),
+    };
     analytics = {
       persistCapturePage: jest.fn(),
       finalizeCapture: jest.fn(),
@@ -212,6 +215,41 @@ describe('ChannelAnalyticsSnapshotActivity', () => {
       );
     }
   );
+
+  it('uses a requested longer window once, and never a shorter one', async () => {
+    const capture = jest.fn().mockResolvedValue({ kind: 'daily', points: [] });
+    manager.getSocialIntegration.mockReturnValue({
+      analyticsSnapshot: { capture },
+    });
+    repository.getSyncState.mockResolvedValue({ requestedWindowDays: 180 });
+
+    await createActivity().capturePersistPage({
+      candidate,
+      snapshotAt: '2026-08-15T12:00:00.000Z',
+    });
+
+    expect(repository.getSyncState).toHaveBeenCalledWith(
+      candidate.organizationId,
+      candidate.id
+    );
+    expect(capture).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fromDay: new Date('2026-02-17T00:00:00.000Z'),
+        toDay: new Date('2026-08-15T00:00:00.000Z'),
+      })
+    );
+
+    repository.getSyncState.mockResolvedValue({ requestedWindowDays: 3 });
+    await createActivity().capturePersistPage({
+      candidate,
+      snapshotAt: '2026-08-15T12:00:00.000Z',
+    });
+    expect(capture).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fromDay: new Date('2026-08-09T00:00:00.000Z'),
+      })
+    );
+  });
 
   it('does not poll post likers when inbound like webhooks are active', async () => {
     interactions.hasActiveInboundLikeTracking.mockResolvedValue(true);

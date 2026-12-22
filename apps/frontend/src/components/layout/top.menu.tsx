@@ -102,6 +102,27 @@ export const useMenuItem = () => {
       path: '/followers',
     },
     {
+      name: t('performance', 'Performance'),
+      icon: (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="20"
+          height="21"
+          viewBox="0 0 20 21"
+          fill="none"
+        >
+          <path
+            d="M2.5 3.5V17.5H17.5M5.5 13.5L9 9.5L12 12L16.5 6.5M16.5 6.5H13.5M16.5 6.5V9.5"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ),
+      path: '/performance',
+    },
+    {
       name: t('conversations', 'Conversations'),
       icon: <SpeechBubblesIcon size={20} />,
       path: '/conversation',

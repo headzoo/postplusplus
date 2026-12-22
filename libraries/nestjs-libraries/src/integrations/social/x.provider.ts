@@ -9,6 +9,7 @@ import {
   ChannelAnalyticsCaptureRequest,
   ChannelAnalyticsCapturePage,
   ChannelAnalyticsDatedPoint,
+  ChannelAnalyticsPostFacts,
   ChannelInteractionDirection,
   ChannelInteractionKind,
   ChannelInteractionKindCoverage,
@@ -271,6 +272,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     }
 
     return {
+      postFacts: true,
       capture: (request: ChannelAnalyticsCaptureRequest) =>
         this.captureAnalyticsSnapshot(request),
     };
@@ -4296,8 +4298,22 @@ export class XProvider extends SocialAbstract implements SocialProvider {
 
     this.recordXApiCall('analytics-snapshot', 'tweets.lookup');
     const tweets = await client.v2.tweets(tweetIds, {
-      'tweet.fields': ['public_metrics'],
+      'tweet.fields': [
+        'public_metrics',
+        'created_at',
+        'text',
+        'note_tweet',
+        'attachments',
+        'referenced_tweets',
+        'entities',
+      ],
+      expansions: ['attachments.media_keys'],
+      'media.fields': ['type'],
     });
+    const username = request.integration.profile || undefined;
+    const posts = (tweets.data || []).flatMap((tweet) =>
+      this.xAnalyticsPostFacts(tweet, tweets.includes, username)
+    );
     const metricLabels: Record<string, string> = {
       impression_count: 'Impressions',
       bookmark_count: 'Bookmarks',
@@ -4329,10 +4345,71 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         })
       ),
       ...(accountPoints.length ? { accountPoints } : {}),
+      ...(posts.length ? { posts } : {}),
       ...(timeline.meta?.next_token
         ? { nextCursor: timeline.meta.next_token }
         : {}),
     };
+  }
+
+  private xAnalyticsPostFacts(
+    tweet: any,
+    includes: any,
+    username: string | undefined
+  ): ChannelAnalyticsPostFacts[] {
+    const externalPostId = this.boundedId(tweet?.id);
+    const publishedAt = new Date(tweet?.created_at);
+    if (!externalPostId || Number.isNaN(publishedAt.getTime())) {
+      return [];
+    }
+    const content = this.boundedText(
+      tweet?.note_tweet?.text ?? this.xPostText(tweet),
+      100000
+    );
+    const mediaKeys: unknown[] = Array.isArray(tweet?.attachments?.media_keys)
+      ? tweet.attachments.media_keys
+      : [];
+    const includedMedia = Array.isArray(includes?.media) ? includes.media : [];
+    const media = mediaKeys.flatMap((key) => {
+      const type = includedMedia.find(
+        (candidate: any) => candidate?.media_key === key
+      )?.type;
+      return type === 'photo'
+        ? ['image' as const]
+        : type === 'video' || type === 'animated_gif'
+        ? ['video' as const]
+        : [];
+    });
+    const quotedExternalPostId = this.boundedId(
+      (Array.isArray(tweet?.referenced_tweets)
+        ? tweet.referenced_tweets
+        : []
+      ).find((reference: any) => reference?.type === 'quoted')?.id
+    );
+    const urls: any[] = [
+      ...(Array.isArray(tweet?.note_tweet?.entities?.urls)
+        ? tweet.note_tweet.entities.urls
+        : []),
+      ...(Array.isArray(tweet?.entities?.urls) ? tweet.entities.urls : []),
+    ];
+    const hasLink = urls.some((url) => {
+      if (url?.media_key) return false;
+      const expanded = this.safeHttpUrl(url?.expanded_url ?? url?.url);
+      if (!expanded) return false;
+      const host = new URL(expanded).hostname.replace(/^www\./, '');
+      return host !== 'x.com' && host !== 'twitter.com';
+    });
+    return [
+      {
+        externalPostId,
+        publishedAt: publishedAt.toISOString(),
+        url: this.xStatusUrl(username, externalPostId),
+        ...(content ? { content } : {}),
+        ...(media.length ? { media } : {}),
+        ...(hasLink ? { hasLink } : {}),
+        ...(quotedExternalPostId ? { quotedExternalPostId } : {}),
+      },
+    ];
   }
 
   private async captureFollowerAccountPoints(

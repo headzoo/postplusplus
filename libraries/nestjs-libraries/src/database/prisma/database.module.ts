@@ -69,6 +69,7 @@ import { AdminScheduleLogRepository } from '@gitroom/nestjs-libraries/database/p
 import { AdminScheduleLogService } from '@gitroom/nestjs-libraries/database/prisma/admin-schedule-logs/admin-schedule-log.service';
 import { ChannelAnalyticsRepository } from '@gitroom/nestjs-libraries/database/prisma/channel-analytics/channel-analytics.repository';
 import { ChannelAnalyticsService } from '@gitroom/nestjs-libraries/database/prisma/channel-analytics/channel-analytics.service';
+import { ChannelPerformanceService } from '@gitroom/nestjs-libraries/database/prisma/channel-analytics/channel-performance.service';
 import { AdminPasskeyRepository } from '@gitroom/nestjs-libraries/database/prisma/admin-passkeys/admin-passkey.repository';
 import { AdminPasskeyService } from '@gitroom/nestjs-libraries/database/prisma/admin-passkeys/admin-passkey.service';
 import { PostRulesRepository } from '@gitroom/nestjs-libraries/database/prisma/rules/post-rules.repository';
@@ -152,6 +153,7 @@ import { ConversationService } from '@gitroom/nestjs-libraries/database/prisma/c
     ChannelInteractionService,
     ChannelAnalyticsRepository,
     ChannelAnalyticsService,
+    ChannelPerformanceService,
     LogsRepository,
     LogsService,
     AdminScheduleLogRepository,

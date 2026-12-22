@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   ChannelAnalyticsDisplayUnit,
   ChannelAnalyticsValueMode,
+  ChannelPerformanceReportStatus,
   Prisma,
 } from '@prisma/client';
 import {
@@ -21,6 +22,15 @@ export type AnalyticsDailyPointInput = AnalyticsMetricInput & { day: Date };
 export type AnalyticsPostMetricInput = AnalyticsMetricInput & {
   externalPostId: string;
 };
+export type AnalyticsPostFactsInput = {
+  externalPostId: string;
+  publishedAt: Date;
+  url: string | null;
+  content: string | null;
+  media: Array<'image' | 'video'>;
+  hasLink: boolean;
+  quotedExternalPostId: string | null;
+};
 
 @Injectable()
 export class ChannelAnalyticsRepository {
@@ -28,7 +38,9 @@ export class ChannelAnalyticsRepository {
     private _analytics: PrismaRepository<
       | 'channelAnalyticsDailyPoint'
       | 'channelAnalyticsPostMetricSnapshot'
+      | 'channelAnalyticsPost'
       | 'channelAnalyticsSyncState'
+      | 'channelPerformanceReport'
       | 'post'
     >,
     private _integration: PrismaRepository<'integration'>,
@@ -121,10 +133,42 @@ export class ChannelAnalyticsRepository {
     organizationId: string,
     integrationId: string,
     snapshotAt: Date,
-    points: AnalyticsPostMetricInput[]
+    points: AnalyticsPostMetricInput[],
+    posts: AnalyticsPostFactsInput[] = []
   ) {
     return this.inTransaction(async (tx) => {
       await this.assertOwnedIntegration(tx, organizationId, integrationId);
+      for (const post of posts) {
+        const facts = {
+          publishedAt: post.publishedAt,
+          url: post.url,
+          content: post.content,
+          media: post.media,
+          hasLink: post.hasLink,
+          quotedExternalPostId: post.quotedExternalPostId,
+          metrics: Object.fromEntries(
+            points
+              .filter((point) => point.externalPostId === post.externalPostId)
+              .map((point) => [point.metricKey, point.value])
+          ),
+          metricsAt: snapshotAt,
+        };
+        await tx.channelAnalyticsPost.upsert({
+          where: {
+            integrationId_externalPostId: {
+              integrationId,
+              externalPostId: post.externalPostId,
+            },
+          },
+          create: {
+            organizationId,
+            integrationId,
+            externalPostId: post.externalPostId,
+            ...facts,
+          },
+          update: facts,
+        });
+      }
       for (const point of points) {
         await tx.channelAnalyticsPostMetricSnapshot.upsert({
           where: {
@@ -561,6 +605,145 @@ export class ChannelAnalyticsRepository {
     });
   }
 
+  getPerformanceChannel(organizationId: string, integrationId: string) {
+    return this._integration.model.integration.findFirst({
+      where: { id: integrationId, organizationId },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        disabled: true,
+        deletedAt: true,
+        internalId: true,
+        providerIdentifier: true,
+        strategyId: true,
+      },
+    });
+  }
+
+  getPerformancePosts(
+    organizationId: string,
+    integrationId: string,
+    from: Date,
+    to: Date
+  ) {
+    return this._analytics.model.channelAnalyticsPost.findMany({
+      where: {
+        organizationId,
+        integrationId,
+        publishedAt: { gte: from, lt: to },
+      },
+      select: {
+        externalPostId: true,
+        publishedAt: true,
+        url: true,
+        content: true,
+        media: true,
+        hasLink: true,
+        quotedExternalPostId: true,
+        metrics: true,
+      },
+      orderBy: [{ publishedAt: 'asc' }, { externalPostId: 'asc' }],
+    });
+  }
+
+  countPerformancePosts(organizationId: string, integrationId: string) {
+    return this._analytics.model.channelAnalyticsPost.count({
+      where: { organizationId, integrationId },
+    });
+  }
+
+  /**
+   * Where each post came from: the app's own post row, with its pipeline.
+   */
+  getPerformancePostSources(
+    organizationId: string,
+    integrationId: string,
+    externalPostIds: string[]
+  ) {
+    if (!externalPostIds.length) return Promise.resolve([]);
+    return this._analytics.model.post.findMany({
+      where: {
+        organizationId,
+        integrationId,
+        releaseId: { in: externalPostIds },
+        deletedAt: null,
+        state: 'PUBLISHED',
+      },
+      select: {
+        releaseId: true,
+        creationMethod: true,
+        pipelineQueueItem: {
+          select: { pipeline: { select: { id: true, name: true } } },
+        },
+      },
+    });
+  }
+
+  getLatestPerformanceReport(
+    organizationId: string,
+    integrationId: string,
+    windowDays: number
+  ) {
+    return this._analytics.model.channelPerformanceReport.findFirst({
+      where: { organizationId, integrationId, windowDays },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
+  getPerformanceReport(organizationId: string, reportId: string) {
+    return this._analytics.model.channelPerformanceReport.findFirst({
+      where: { id: reportId, organizationId },
+    });
+  }
+
+  createPerformanceReport(data: {
+    organizationId: string;
+    integrationId: string;
+    windowDays: number;
+    model: string;
+    snapshotAt: Date | null;
+    requestedByUserId: string;
+  }) {
+    return this._analytics.model.channelPerformanceReport.create({ data });
+  }
+
+  completePerformanceReport(
+    organizationId: string,
+    reportId: string,
+    input: Prisma.InputJsonValue,
+    report: Prisma.InputJsonValue
+  ) {
+    return this._analytics.model.channelPerformanceReport.updateMany({
+      where: {
+        id: reportId,
+        organizationId,
+        status: ChannelPerformanceReportStatus.PENDING,
+      },
+      data: {
+        status: ChannelPerformanceReportStatus.READY,
+        input,
+        report,
+        error: null,
+      },
+    });
+  }
+
+  failPerformanceReport(
+    organizationId: string,
+    reportId: string,
+    error: string
+  ) {
+    return this._analytics.model.channelPerformanceReport.updateMany({
+      where: {
+        id: reportId,
+        organizationId,
+        status: ChannelPerformanceReportStatus.PENDING,
+      },
+      data: { status: ChannelPerformanceReportStatus.FAILED, error },
+    });
+  }
+
   getSyncState(organizationId: string, integrationId: string) {
     return this._analytics.model.channelAnalyticsSyncState.findFirst({
       where: { organizationId, integrationId },
@@ -583,7 +766,8 @@ export class ChannelAnalyticsRepository {
   scheduleImmediateCapture(
     organizationId: string,
     integrationId: string,
-    nextAttemptAt = new Date(0)
+    nextAttemptAt = new Date(0),
+    requestedWindowDays?: number
   ) {
     return this.inTransaction(async (tx) => {
       await this.assertOwnedIntegration(tx, organizationId, integrationId);
@@ -593,8 +777,12 @@ export class ChannelAnalyticsRepository {
           organizationId,
           integrationId,
           nextAttemptAt,
+          ...(requestedWindowDays ? { requestedWindowDays } : {}),
         },
-        update: { nextAttemptAt },
+        update: {
+          nextAttemptAt,
+          ...(requestedWindowDays ? { requestedWindowDays } : {}),
+        },
       });
     });
   }
@@ -711,6 +899,7 @@ export class ChannelAnalyticsRepository {
             }
           : {}),
         nextAttemptAt: nextUtcDay(snapshotAt),
+        requestedWindowDays: null,
         failureCount: 0,
         failureCategory: null,
         failureMessage: null,

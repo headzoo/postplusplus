@@ -326,7 +326,8 @@ describe('ChannelAnalyticsService', () => {
           externalPostId: 'tweet-1',
           metricKey: 'like_count',
         }),
-      ]
+      ],
+      []
     );
     expect(repository.persistAccountDailyPoints).toHaveBeenCalledWith(
       'org',
@@ -395,6 +396,84 @@ describe('ChannelAnalyticsService', () => {
         'integration'
       )
     ).resolves.toMatchObject({ metricKey: 'followers', value: 10 });
+  });
+
+  it('validates post facts and passes them on with their points', async () => {
+    const repository = createRepository();
+    const snapshotAt = new Date('2026-08-15T12:00:00.000Z');
+    await createService(repository).persistCapturePage(
+      'org',
+      'integration',
+      snapshotAt,
+      {
+        kind: 'post_lifetime',
+        points: [],
+        posts: [
+          {
+            externalPostId: 'tweet-1',
+            publishedAt: '2026-08-14T09:30:00.000Z',
+            url: 'https://x.com/i/status/tweet-1',
+            content: 'hello',
+            media: ['video'],
+            quotedExternalPostId: 'tweet-0',
+          },
+          { externalPostId: 'tweet-2', publishedAt: '2026-08-14T10:00:00Z' },
+        ],
+      }
+    );
+    expect(repository.persistPostLifetimePage).toHaveBeenCalledWith(
+      'org',
+      'integration',
+      snapshotAt,
+      [],
+      [
+        {
+          externalPostId: 'tweet-1',
+          publishedAt: new Date('2026-08-14T09:30:00.000Z'),
+          url: 'https://x.com/i/status/tweet-1',
+          content: 'hello',
+          media: ['video'],
+          hasLink: false,
+          quotedExternalPostId: 'tweet-0',
+        },
+        {
+          externalPostId: 'tweet-2',
+          publishedAt: new Date('2026-08-14T10:00:00.000Z'),
+          url: null,
+          content: null,
+          media: [],
+          hasLink: false,
+          quotedExternalPostId: null,
+        },
+      ]
+    );
+  });
+
+  it.each([
+    ['a date that is not one', { publishedAt: 'yesterday' }],
+    ['a link that is not HTTP', { url: 'javascript:alert(1)' }],
+    ['an unknown kind of media', { media: ['audio'] }],
+  ])('rejects post facts with %s', async (_, bad) => {
+    const repository = createRepository();
+    await expect(
+      createService(repository).persistCapturePage(
+        'org',
+        'integration',
+        new Date(),
+        {
+          kind: 'post_lifetime',
+          points: [],
+          posts: [
+            {
+              externalPostId: 'tweet-1',
+              publishedAt: '2026-08-14T09:30:00.000Z',
+              ...(bad as any),
+            },
+          ],
+        }
+      )
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(repository.persistPostLifetimePage).not.toHaveBeenCalled();
   });
 
   it('falls back to subscribers when followers is missing', async () => {

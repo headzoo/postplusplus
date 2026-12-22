@@ -41,6 +41,10 @@ export const sidebar: DefaultTheme.SidebarItem[] =
         "link": "/features#followers-and-audience-tools"
       },
       {
+        "text": "Performance",
+        "link": "/features#performance"
+      },
+      {
         "text": "Channel Interaction Tracking",
         "link": "/features#channel-interaction-tracking"
       },
@@ -410,6 +414,10 @@ export const sidebar: DefaultTheme.SidebarItem[] =
       {
         "text": "Media",
         "link": "/help/media"
+      },
+      {
+        "text": "Performance",
+        "link": "/help/performance"
       },
       {
         "text": "Pipelines",

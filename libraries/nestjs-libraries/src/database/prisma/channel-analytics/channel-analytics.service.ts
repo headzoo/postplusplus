@@ -11,6 +11,7 @@ import {
   ChannelAnalyticsCapturePage,
   ChannelAnalyticsDatedPoint,
   ChannelAnalyticsDisplayUnit,
+  ChannelAnalyticsPostFacts,
   ChannelAnalyticsPostLifetimePoint,
   ChannelAnalyticsValueMode,
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
@@ -18,6 +19,7 @@ import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integ
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import {
   AnalyticsDailyPointInput,
+  AnalyticsPostFactsInput,
   AnalyticsPostMetricInput,
   ChannelAnalyticsRepository,
 } from './channel-analytics.repository';
@@ -29,6 +31,11 @@ import {
 const WINDOW_DAYS = new Set([7, 30, 90]);
 const MAX_PAGE_POINTS = 1_000;
 const MAX_TEXT_LENGTH = 256;
+const MAX_POST_CONTENT_LENGTH = 100_000;
+const MAX_POST_URL_LENGTH = 2_048;
+const MAX_POST_MEDIA = 32;
+/** The longest window a capture may be asked to cover. */
+export const DEEP_CAPTURE_WINDOW_DAYS = 180;
 const CAPTURE_COOLDOWN_SECONDS = 60 * 60;
 const CAPTURE_PRIORITY_AT = new Date(0);
 
@@ -97,11 +104,20 @@ export class ChannelAnalyticsService {
           `Analytics page may contain at most ${MAX_PAGE_POINTS} account points`
         );
       }
+      if (
+        page.posts &&
+        (!Array.isArray(page.posts) || page.posts.length > MAX_PAGE_POINTS)
+      ) {
+        throw new BadRequestException(
+          `Analytics page may contain at most ${MAX_PAGE_POINTS} posts`
+        );
+      }
       const result = await this._repository.persistPostLifetimePage(
         organizationId,
         integrationId,
         snapshotAt,
-        page.points.map((point) => this.validatePostMetric(point))
+        page.points.map((point) => this.validatePostMetric(point)),
+        (page.posts || []).map((post) => this.validatePostFacts(post))
       );
       if (page.accountPoints?.length) {
         const accountPersisted =
@@ -161,11 +177,30 @@ export class ChannelAnalyticsService {
     );
   }
 
+  /** Queues one capture that reaches back as far as a capture may go. */
+  requestDeepCapture(organizationId: string, integrationId: string) {
+    return this.requestCapture(
+      organizationId,
+      integrationId,
+      new Date(),
+      DEEP_CAPTURE_WINDOW_DAYS
+    );
+  }
+
   async requestCapture(
     organizationId: string,
     integrationId: string,
-    now = new Date()
+    now = new Date(),
+    windowDays?: number
   ): Promise<RequestCaptureResult> {
+    if (
+      windowDays !== undefined &&
+      (!Number.isInteger(windowDays) ||
+        windowDays < 1 ||
+        windowDays > DEEP_CAPTURE_WINDOW_DAYS)
+    ) {
+      throw new BadRequestException('Unsupported analytics capture window');
+    }
     const integration = await this._repository.findOwnedIntegration(
       organizationId,
       integrationId
@@ -211,7 +246,8 @@ export class ChannelAnalyticsService {
     await this._repository.scheduleImmediateCapture(
       organizationId,
       integrationId,
-      CAPTURE_PRIORITY_AT
+      CAPTURE_PRIORITY_AT,
+      windowDays
     );
     await this.pokeChannelAnalyticsSnapshot();
     if (alreadyQueued) {
@@ -535,6 +571,55 @@ export class ChannelAnalyticsService {
     return {
       ...this.validateMetric(point),
       externalPostId: point.externalPostId,
+    };
+  }
+
+  private validatePostFacts(
+    post: ChannelAnalyticsPostFacts
+  ): AnalyticsPostFactsInput {
+    this.validateText(post?.externalPostId, 'externalPostId', MAX_TEXT_LENGTH);
+    const publishedAt =
+      typeof post.publishedAt === 'string'
+        ? new Date(post.publishedAt)
+        : new Date(NaN);
+    if (Number.isNaN(publishedAt.getTime())) {
+      throw new BadRequestException('publishedAt must be a valid timestamp');
+    }
+    if (post.url !== undefined) {
+      this.validateText(post.url, 'url', MAX_POST_URL_LENGTH);
+      if (!/^https?:\/\//i.test(post.url)) {
+        throw new BadRequestException('url must be an absolute HTTP(S) URL');
+      }
+    }
+    if (post.content !== undefined) {
+      this.validateText(post.content, 'content', MAX_POST_CONTENT_LENGTH);
+    }
+    if (
+      post.media !== undefined &&
+      (!Array.isArray(post.media) ||
+        post.media.length > MAX_POST_MEDIA ||
+        post.media.some((type) => type !== 'image' && type !== 'video'))
+    ) {
+      throw new BadRequestException('Unsupported analytics post media');
+    }
+    if (post.hasLink !== undefined && typeof post.hasLink !== 'boolean') {
+      throw new BadRequestException('hasLink must be a boolean');
+    }
+    if (post.quotedExternalPostId !== undefined) {
+      this.validateText(
+        post.quotedExternalPostId,
+        'quotedExternalPostId',
+        MAX_TEXT_LENGTH
+      );
+    }
+    return {
+      externalPostId: post.externalPostId,
+      publishedAt,
+      url: post.url ?? null,
+      content: post.content ?? null,
+      media: post.media || [],
+      hasLink: !!post.hasLink,
+      quotedExternalPostId: post.quotedExternalPostId ?? null,
     };
   }
 

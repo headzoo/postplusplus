@@ -15,6 +15,7 @@ import { ChannelLeadBridgeActivity } from '@gitroom/orchestrator/activities/chan
 import { ChannelCultivateActivity } from '@gitroom/orchestrator/activities/channel-cultivate.activity';
 import { ChannelHotMaterializationActivity } from '@gitroom/orchestrator/activities/channel-hot-materialization.activity';
 import { ChannelAnalyticsSnapshotActivity } from '@gitroom/orchestrator/activities/channel-analytics-snapshot.activity';
+import { ChannelPerformanceReportActivity } from '@gitroom/orchestrator/activities/channel-performance-report.activity';
 import { AutopostActivity } from '@gitroom/orchestrator/activities/autopost.activity';
 import { ConversionEvaluationActivity } from '@gitroom/orchestrator/activities/conversion-evaluation.activity';
 
@@ -31,6 +32,7 @@ const activities = [
   ChannelCultivateActivity,
   ChannelHotMaterializationActivity,
   ChannelAnalyticsSnapshotActivity,
+  ChannelPerformanceReportActivity,
   ConversionEvaluationActivity,
 ];
 @Module({

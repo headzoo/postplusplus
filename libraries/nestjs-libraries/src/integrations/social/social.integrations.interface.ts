@@ -107,6 +107,21 @@ export type ChannelAnalyticsPostLifetimePoint = ChannelAnalyticsMetric & {
   externalPostId: string;
 };
 
+/**
+ * Provider-normalized facts about a post in a post_lifetime capture: what it
+ * said, when, and what was attached. Omitted fields are unknown. URLs must be
+ * absolute HTTP(S) URLs. Providers must never include raw provider payloads.
+ */
+export type ChannelAnalyticsPostFacts = {
+  externalPostId: string;
+  publishedAt: string;
+  url?: string;
+  content?: string;
+  media?: Array<'image' | 'video'>;
+  hasLink?: boolean;
+  quotedExternalPostId?: string;
+};
+
 export type ChannelAnalyticsCaptureRequest = {
   integration: Integration;
   accessToken: string;
@@ -132,6 +147,11 @@ export type ChannelAnalyticsCapturePage =
        * alongside post_lifetime capture without updating coverage windows.
        */
       accountPoints?: ChannelAnalyticsDatedPoint[];
+      /**
+       * Optional facts about the posts on this page. A provider that returns
+       * them declares `postFacts` on its analyticsSnapshot capability.
+       */
+      posts?: ChannelAnalyticsPostFacts[];
       nextCursor?: string;
     };
 
@@ -165,6 +185,8 @@ export const paginateDailyAnalyticsCapture = (
 };
 
 export interface ChannelAnalyticsSnapshotCapability {
+  /** True when post_lifetime pages carry `posts` facts for every post. */
+  postFacts?: boolean;
   capture(
     request: ChannelAnalyticsCaptureRequest
   ): Promise<ChannelAnalyticsCapturePage>;

@@ -105,6 +105,8 @@ module.exports = {
     '<rootDir>/libraries/nestjs-libraries/src/integrations/social/channel-follower-totals.analytics.spec.ts',
     '<rootDir>/apps/orchestrator/src/workflows/channel-analytics-snapshot.workflow.v2.spec.ts',
     '<rootDir>/apps/orchestrator/src/activities/channel-analytics-snapshot.activity.spec.ts',
+    '<rootDir>/apps/orchestrator/src/workflows/channel-performance-report.workflow.v1.spec.ts',
+    '<rootDir>/apps/frontend/src/components/performance/**/*.spec.tsx',
     '<rootDir>/apps/orchestrator/src/workflows/conversion-evaluation.workflow.spec.ts',
     '<rootDir>/apps/orchestrator/src/activities/conversion-evaluation.activity.spec.ts',
     '<rootDir>/apps/frontend/src/components/platform-analytics/render.analytics.spec.tsx',

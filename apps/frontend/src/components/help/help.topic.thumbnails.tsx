@@ -7,6 +7,7 @@ const TOPIC_COLOR_CLASSES: Record<string, string> = {
   docs: 'bg-[#0f766e]',
   followers: 'bg-[#d97706]',
   media: 'bg-[#16a34a]',
+  performance: 'bg-[#0891b2]',
   pipelines: 'bg-[#eb3825]',
   rules: 'bg-[#2563eb]',
   settings: 'bg-[#6b7280]',
@@ -119,6 +120,17 @@ export const HelpTopicThumbnail: FC<{ slug: string }> = ({ slug }) => {
             />
             <path
               d="M8 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4.5 16.5l4-3.5 3 2.5 3.5-4 4.5 5"
+              {...stroke}
+            />
+          </Icon>
+        </ThumbnailShell>
+      );
+    case 'performance':
+      return (
+        <ThumbnailShell colorClass={colorClass}>
+          <Icon>
+            <path
+              d="M3.5 4v16.5H20M7 16l4-4.5 3.5 3L20 8M20 8h-3.5M20 8v3.5"
               {...stroke}
             />
           </Icon>

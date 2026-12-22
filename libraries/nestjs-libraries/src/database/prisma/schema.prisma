@@ -69,6 +69,8 @@ model Organization {
   channelAudienceHotPicks             ChannelAudienceHotPick[]
   channelAnalyticsDailyPoints         ChannelAnalyticsDailyPoint[]
   channelAnalyticsPostMetricSnapshots ChannelAnalyticsPostMetricSnapshot[]
+  channelAnalyticsPosts               ChannelAnalyticsPost[]
+  channelPerformanceReports           ChannelPerformanceReport[]
   channelAnalyticsSyncStates          ChannelAnalyticsSyncState[]
   postHttpLogs                        PostHttpLog[]
   webhookHttpLogs                     WebhookHttpLog[]
@@ -491,6 +493,8 @@ model Integration {
   channelAudienceHotPicks             ChannelAudienceHotPick[]
   channelAnalyticsDailyPoints         ChannelAnalyticsDailyPoint[]
   channelAnalyticsPostMetricSnapshots ChannelAnalyticsPostMetricSnapshot[]
+  channelAnalyticsPosts               ChannelAnalyticsPost[]
+  channelPerformanceReports           ChannelPerformanceReport[]
   channelAnalyticsSyncState           ChannelAnalyticsSyncState?
   postHttpLogs                        PostHttpLog[]
   webhookHttpLogs                     WebhookHttpLog[]
@@ -2105,6 +2109,7 @@ model ChannelAnalyticsSyncState {
   pendingCoverageStartDay   DateTime?    @db.Date
   pendingCoverageEndDay     DateTime?    @db.Date
   nextAttemptAt             DateTime?
+  requestedWindowDays       Int?
   failureCount              Int          @default(0)
   failureCategory           String?
   failureMessage            String?
@@ -2114,6 +2119,56 @@ model ChannelAnalyticsSyncState {
   integration               Integration  @relation(fields: [integrationId], references: [id])
 
   @@index([nextAttemptAt, integrationId])
+  @@index([organizationId])
+}
+
+model ChannelAnalyticsPost {
+  id                   String       @id @default(cuid())
+  organizationId       String
+  integrationId        String
+  externalPostId       String
+  publishedAt          DateTime
+  url                  String?
+  content              String?
+  media                Json?
+  hasLink              Boolean      @default(false)
+  quotedExternalPostId String?
+  metrics              Json?
+  metricsAt            DateTime?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  organization         Organization @relation(fields: [organizationId], references: [id])
+  integration          Integration  @relation(fields: [integrationId], references: [id])
+
+  @@unique([integrationId, externalPostId])
+  @@index([integrationId, publishedAt])
+  @@index([organizationId])
+}
+
+enum ChannelPerformanceReportStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+model ChannelPerformanceReport {
+  id                String                         @id @default(cuid())
+  organizationId    String
+  integrationId     String
+  windowDays        Int
+  status            ChannelPerformanceReportStatus @default(PENDING)
+  model             String
+  snapshotAt        DateTime?
+  input             Json?
+  report            Json?
+  error             String?
+  requestedByUserId String?
+  createdAt         DateTime                       @default(now())
+  updatedAt         DateTime                       @updatedAt
+  organization      Organization                   @relation(fields: [organizationId], references: [id])
+  integration       Integration                    @relation(fields: [integrationId], references: [id])
+
+  @@index([integrationId, windowDays, createdAt])
   @@index([organizationId])
 }
 

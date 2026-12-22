@@ -12,7 +12,7 @@ Controller groups include:
 - Publishing and scheduling: `posts.controller.ts`, `pipelines.controller.ts`, `pipeline-autopost.controller.ts`, `autopost.controller.ts`.
 - Channels and integrations: `integrations.controller.ts`, `approved-apps.controller.ts`, `oauth.controller.ts`, `oauth-app.controller.ts`, `channel-webhooks.controller.ts`.
 - Media and content: `media.controller.ts`, `context-documents.controller.ts`, `sets.controller.ts`, `signature.controller.ts`.
-- Measurement and logs: `analytics.controller.ts`, `followers.controller.ts`, `logs.controller.ts`.
+- Measurement and logs: `analytics.controller.ts`, `followers.controller.ts`, `performance.controller.ts`, `logs.controller.ts`.
 - Admin and billing: `admin.controller.ts`, `billing.controller.ts`, `stripe.controller.ts`, `enterprise.controller.ts`.
 
 Controllers outside the authenticated list, such as `public.controller.ts`, `monitor.controller.ts`, and webhook/OAuth entry points, need separate review because they may be intentionally unauthenticated.

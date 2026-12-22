@@ -22,6 +22,7 @@ Current workflow areas include:
 - `missing.post.workflow.ts` for missing content checks.
 - `refresh.token.workflow.ts` for integration token refresh.
 - `streak.workflow.ts` for streak-related scheduling.
+- `channel-performance-report.workflow.v1.ts` for writing one Performance report. It is started when a user asks for a report and runs its activity once, with no retry, because each attempt is a paid AI call.
 
 ## Activities
 
@@ -34,6 +35,7 @@ Current activity areas include:
 - Integration refresh and provider operations.
 - Pipeline queue operations.
 - Channel interaction, relationship grade, and analytics snapshots.
+- Performance report writing.
 - Email sending.
 
 ## Compatibility Rules

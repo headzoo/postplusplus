@@ -48,6 +48,45 @@ const TriageRerankResponse = z.object({
   ),
 });
 
+const PerformanceReportResponse = z.object({
+  headline: truncateString(280).pipe(z.string().min(1)),
+  findings: z
+    .array(
+      z.object({
+        title: truncateString(120).pipe(z.string().min(1)),
+        detail: truncateString(700).pipe(z.string().min(1)),
+      })
+    )
+    .max(8),
+  changes: z
+    .array(
+      z.object({
+        title: truncateString(120).pipe(z.string().min(1)),
+        detail: truncateString(700).pipe(z.string().min(1)),
+        evidence: truncateString(400).pipe(z.string().min(1)),
+      })
+    )
+    .max(8),
+  limits: z.array(truncateString(280)).max(6),
+});
+
+export type PerformanceReport = z.infer<typeof PerformanceReportResponse>;
+
+export type PerformanceReportInput = {
+  channel: { name: string; provider: string };
+  strategy: {
+    id: string;
+    version: number;
+    summary: string;
+    directives: readonly string[];
+  };
+  channelDocuments: Array<{ name: string; content: string }>;
+  windowDays: number;
+  timezone: string;
+  numbers: Record<string, unknown>;
+  posts: Array<Record<string, unknown>>;
+};
+
 export type TriageRerankInput = {
   triage: 'hot' | 'cultivate';
   strategy: {
@@ -578,5 +617,41 @@ If channel documents are missing, score conservatively from general profile qual
       model: 'gpt-4.1',
       version: LEAD_FIT_VERSION,
     };
+  }
+
+  async generatePerformanceReport(
+    input: PerformanceReportInput,
+    model: string
+  ) {
+    const parsed = (
+      await openai.chat.completions.parse({
+        model,
+        messages: [
+          {
+            role: 'system',
+            content: `You are a social media manager reviewing how one channel's posts performed, and saying what to change to reach more people.
+Use only the supplied numbers, sample posts, strategy and channel documents. Every number you quote must appear in the input. Never invent a figure, a post or a trend.
+"numbers" holds the measured results for the window: totals, per-week or per-day results, results by kind of post, length, time of day, day of week and source, the top posts, who liked the posts, and who the channel replied to. "posts" is a sample: the best, the weakest and a spread of the rest.
+headline: one or two sentences with the main point.
+findings: what the numbers say, most important first. Compare medians, not totals, when a few posts are far above the rest. Say when a difference is too small or rests on too few posts to mean anything.
+changes: what to do differently, in order of likely effect on reach. Each one is a concrete action for this channel, with the evidence for it from the input. Read the sample posts to judge topics and tone, and say which kinds of post to make more or fewer of. Say when a suggestion is your inference and not a measured result.
+limits: what this data cannot show.
+Write plainly, in short sentences, for the channel's owner. No hype and no filler. Do not infer private traits about people.`,
+          },
+          {
+            role: 'user',
+            content: JSON.stringify(input),
+          },
+        ],
+        response_format: zodResponseFormat(
+          PerformanceReportResponse,
+          'performanceReport'
+        ),
+      })
+    ).choices[0].message.parsed;
+    if (!parsed) {
+      throw new Error('Empty performance report');
+    }
+    return parsed;
   }
 }

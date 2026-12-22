@@ -50,6 +50,7 @@ import { OauthProvider } from '@gitroom/backend/services/auth/providers/oauth.pr
 import { PipelinesController } from '@gitroom/backend/api/routes/pipelines.controller';
 import { ContextDocumentsController } from '@gitroom/backend/api/routes/context-documents.controller';
 import { FollowersController } from '@gitroom/backend/api/routes/followers.controller';
+import { PerformanceController } from '@gitroom/backend/api/routes/performance.controller';
 import { ChannelWebhooksController } from '@gitroom/backend/api/routes/channel-webhooks.controller';
 import { LogsController } from '@gitroom/backend/api/routes/logs.controller';
 import { PipelineAutopostController } from '@gitroom/backend/api/routes/pipeline-autopost.controller';
@@ -83,6 +84,7 @@ const authenticatedController = [
   PipelineAutopostController,
   ContextDocumentsController,
   FollowersController,
+  PerformanceController,
   LogsController,
   RulesController,
   ConversionsController,

@@ -62,6 +62,10 @@ AI-assisted lead generation helps teams identify high-intent prospects from audi
 
 ![Followers and audience tools](/images/features/followers.png)
 
+## Performance
+
+The Performance page reads a channel's own posts and shows what is working: posts and median results week by week, results by kind of post, pipeline, length, day and time, the top posts, how concentrated the likes are, and who the replies go to. An AI-written report, made only on request, turns those numbers into an ordered list of changes. It is available for X channels.
+
 ## Channel Interaction Tracking
 
 Post++ can track interaction events such as likes, replies, quotes, and reposts for supported channels. These events help users see who is engaging and where conversations are happening.

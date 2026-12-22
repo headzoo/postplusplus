@@ -11,6 +11,7 @@ const createHarness = () => {
       upsert: jest.fn(),
       findMany: jest.fn(),
     },
+    channelAnalyticsPost: { upsert: jest.fn().mockResolvedValue({}) },
     channelAnalyticsSyncState: {
       findUnique: jest.fn(),
       upsert: jest.fn().mockResolvedValue({}),
@@ -137,6 +138,63 @@ describe('ChannelAnalyticsRepository', () => {
         likesCount: 12,
         likesSyncedAt: snapshotAt,
       },
+    });
+  });
+
+  it('stores each post with its facts and its latest lifetime values', async () => {
+    const { repository, tx } = createHarness();
+    const snapshotAt = new Date('2026-08-17T12:00:00Z');
+    const facts = {
+      publishedAt: new Date('2026-08-16T09:00:00Z'),
+      url: 'https://x.com/i/status/tweet-1',
+      content: 'hello',
+      media: ['image' as const],
+      hasLink: false,
+      quotedExternalPostId: null,
+    };
+    await repository.persistPostLifetimePage(
+      'org',
+      'integration',
+      snapshotAt,
+      [
+        {
+          externalPostId: 'tweet-1',
+          metricKey: 'like_count',
+          label: 'Likes',
+          valueMode: 'SUM' as any,
+          value: 12,
+        },
+        {
+          externalPostId: 'tweet-2',
+          metricKey: 'like_count',
+          label: 'Likes',
+          valueMode: 'SUM' as any,
+          value: 99,
+        },
+      ],
+      [{ externalPostId: 'tweet-1', ...facts }]
+    );
+
+    const stored = {
+      ...facts,
+      metrics: { like_count: 12 },
+      metricsAt: snapshotAt,
+    };
+    expect(tx.channelAnalyticsPost.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.channelAnalyticsPost.upsert).toHaveBeenCalledWith({
+      where: {
+        integrationId_externalPostId: {
+          integrationId: 'integration',
+          externalPostId: 'tweet-1',
+        },
+      },
+      create: {
+        organizationId: 'org',
+        integrationId: 'integration',
+        externalPostId: 'tweet-1',
+        ...stored,
+      },
+      update: stored,
     });
   });
 
