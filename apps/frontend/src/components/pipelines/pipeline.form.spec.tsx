@@ -193,6 +193,7 @@ const pipeline: any = {
   timezone: 'UTC',
   color: '#612BD3',
   active: true,
+  loopQueue: false,
   scheduleRevision: 1,
   channels: [{ id: 'channel', disabled: false }],
   queueCount: 0,

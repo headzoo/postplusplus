@@ -24,6 +24,7 @@ import {
   FollowerSort,
   MemberPostsPage,
   MemberPostsQuery,
+  MediaCaptions,
   MemberPostMedia,
   NormalizedChannelContentEvent,
   NormalizedChannelInteractionEvent,
@@ -70,12 +71,15 @@ import {
   isXLongPostSubscription,
   xMaxLength,
 } from '@gitroom/helpers/utils/count.length';
+import { toSrtCaptions } from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
 import * as Sentry from '@sentry/nestjs';
 
 dayjs.extend(utc);
 
 // Travels through the workflow history between postPending, checkPostStatus
 // and finalizePost - keep it small JSON (media ids and the tweet content).
+type XPendingCaptions = MediaCaptions & { mediaId: string };
+
 type XPendingData = {
   message: string;
   settings: {
@@ -99,6 +103,10 @@ type XPendingData = {
   coverMediaId?: string;
   // Media still transcoding on X's side, waiting for STATUS = succeeded.
   processingIds: string[];
+  // Captions waiting for their video to finish transcoding.
+  captions?: XPendingCaptions[];
+  // Set when X didn't take the captions, shown once the post is published.
+  captionsWarning?: string;
   // Arm -> confirm -> publish handshake (same as the Facebook story flow):
   // finalizePost arms without mutating, checkPostStatus witnesses, and only a
   // witnessed attempt runs the create - so a create that dies with an unknown
@@ -3281,6 +3289,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     // Promise.all holds every file in memory at the same time.
     const media = {} as Record<string, string[]>;
     const processingIds: string[] = [];
+    const captions: XPendingCaptions[] = [];
     for (const p of postDetails) {
       for (const m of p?.media || []) {
         const uploaded = await this.runInConcurrent(
@@ -3337,10 +3346,85 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         if (uploaded.processing) {
           processingIds.push(uploaded.mediaId);
         }
+
+        if (!hasExtension(m.path, 'mp4')) {
+          await this.attachAltText(client, uploaded.mediaId, m.alt);
+        } else if (m.captions) {
+          captions.push({
+            mediaId: uploaded.mediaId,
+            path: m.captions.path,
+            language: m.captions.language,
+          });
+        }
       }
     }
 
-    return { media, processingIds };
+    return { media, processingIds, captions };
+  }
+
+  // X only supports alt text for images and GIFs, not for videos. It never
+  // stops a post: a failure publishes the image without it.
+  private async attachAltText(
+    client: TwitterApi,
+    mediaId: string,
+    alt?: string
+  ) {
+    if (!alt) {
+      return;
+    }
+
+    try {
+      await this.uploadWithRateLimitRetry(() =>
+        client.v2.createMediaMetadata(mediaId, {
+          alt_text: { text: alt.slice(0, 1000) },
+        })
+      );
+    } catch (err: any) {
+      console.error('Error adding alt text to X image:', err?.message);
+    }
+  }
+
+  // Captions never stop a post: when X doesn't take them, the video goes out
+  // without them and the caller gets a warning to show.
+  private async attachCaptions(
+    client: TwitterApi,
+    captions: XPendingCaptions[]
+  ): Promise<string | undefined> {
+    let warning: string | undefined;
+    for (const { mediaId, path, language } of captions) {
+      try {
+        const srt = toSrtCaptions(Buffer.from(await readOrFetch(path)));
+        const subtitlesId = await this.uploadWithRateLimitRetry(() =>
+          client.v2.uploadMedia(Buffer.from(srt, 'utf8'), {
+            media_type: 'text/srt' as any,
+            media_category: 'subtitles',
+          })
+        );
+        await this.uploadWithRateLimitRetry(() =>
+          client.v2.post('media/subtitles', {
+            id: mediaId,
+            media_category: 'TweetVideo',
+            subtitles: {
+              id: subtitlesId,
+              language_code: language.toUpperCase(),
+              display_name:
+                new Intl.DisplayNames(['en'], { type: 'language' }).of(
+                  language
+                ) || language,
+            },
+          })
+        );
+      } catch (err: any) {
+        console.error('Error adding captions to X video:', err?.message);
+        warning = `Your video was published to X without captions: ${
+          err?.data?.detail ||
+          err?.message ||
+          'the captions could not be uploaded'
+        }`;
+      }
+    }
+
+    return warning;
   }
 
   // Legacy blocking upload (comments, and pre-v1.0.6 workflows through
@@ -3349,7 +3433,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     client: TwitterApi,
     postDetails: PostDetails<any>[]
   ) {
-    const { media, processingIds } = await this.uploadMediaEntries(
+    const { media, processingIds, captions } = await this.uploadMediaEntries(
       client,
       postDetails
     );
@@ -3357,6 +3441,8 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     for (const mediaId of processingIds) {
       await this.waitForMediaProcessing(client, mediaId);
     }
+
+    await this.attachCaptions(client, captions);
 
     return media;
   }
@@ -3398,7 +3484,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     // Upload the media now; the transcoding wait moves to checkPostStatus and
     // the tweet itself is only created by finalizePost, so nothing here is
     // irreversible - a failure leaves only orphaned media.
-    const { media, processingIds } = await this.uploadMediaEntries(
+    const { media, processingIds, captions } = await this.uploadMediaEntries(
       client,
       [firstPost],
       isArticle
@@ -3444,6 +3530,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
           ...(coverMediaId ? { coverMediaId } : {}),
           ...(quoteTweetId ? { quoteTweetId } : {}),
           processingIds,
+          ...(captions.length ? { captions } : {}),
         } as XPendingData,
       },
     ];
@@ -3528,6 +3615,16 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       return {
         status: 'pending',
         pendingData: { ...pendingData, processingIds: stillProcessing },
+      };
+    }
+
+    // The video is ready: add its captions now, once, before the tweet exists.
+    if (pendingData.captions?.length) {
+      const { captions, ...rest } = pendingData;
+      const captionsWarning = await this.attachCaptions(client, captions);
+      pendingData = {
+        ...rest,
+        ...(captionsWarning ? { captionsWarning } : {}),
       };
     }
 
@@ -3960,6 +4057,9 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       status: 'completed',
       postId: data.id,
       releaseURL: `https://twitter.com/${integration.profile}/status/${data.id}`,
+      ...(pendingData.captionsWarning
+        ? { warning: pendingData.captionsWarning }
+        : {}),
     };
   }
 

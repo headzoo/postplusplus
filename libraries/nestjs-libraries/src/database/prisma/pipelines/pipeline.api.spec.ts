@@ -2579,7 +2579,11 @@ describe('Pipeline API boundaries', () => {
       data: [{ postId: 'new-root', tagId: 'tag-1' }],
       skipDuplicates: true,
     });
-    expect(queueItemUpdate).not.toHaveBeenCalled();
+    expect(queueItemUpdate).toHaveBeenCalledTimes(1);
+    expect(queueItemUpdate).toHaveBeenCalledWith({
+      where: { id: 'item' },
+      data: { loopedAt: expect.any(Date) },
+    });
   });
 
   it('copies a queued Pipeline item into another Pipeline without mutating the source', async () => {
@@ -3306,7 +3310,7 @@ describe('Pipeline API boundaries', () => {
     });
     expect(queueItemUpdate).toHaveBeenCalledWith({
       where: { id: 'item' },
-      data: { intervalInDays: null },
+      data: { intervalInDays: null, loopedAt: expect.any(Date) },
     });
   });
 
@@ -3400,6 +3404,257 @@ describe('Pipeline API boundaries', () => {
     );
     await expect(service.stopRepeating('org', 'missing')).rejects.toThrow(
       'Recurring Pipeline item not found'
+    );
+  });
+
+  const createLoopRepository = ({
+    pipelines = [{ id: 'pipeline', loopStartedAt }],
+    items = [],
+    pipeline = {},
+    item = {},
+    sourcePosts = [loopSourcePost()],
+  }: any = {}) => {
+    let created = 0;
+    const tx = {
+      pipeline: {
+        findFirst: jest.fn().mockResolvedValue(
+          pipeline && {
+            organizationId: 'org',
+            timezone: 'UTC',
+            active: true,
+            loopStartedAt,
+            integrations: [{ integrationId: 'channel' }],
+            scheduleSlots: [],
+            ...pipeline,
+          }
+        ),
+      },
+      pipelineQueueItem: {
+        findFirst: jest.fn(async ({ where }: any) =>
+          where.id
+            ? item && {
+                id: where.id,
+                posts: [{ integrationId: 'channel' }],
+                skippedIntegrations: [],
+                ...item,
+              }
+            : null
+        ),
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn(async () => ({ id: `copy-${++created}` })),
+        update: jest.fn(),
+        count: jest.fn().mockResolvedValue(1),
+      },
+      post: {
+        findMany: jest.fn().mockResolvedValue(sourcePosts),
+        create: jest.fn().mockResolvedValue({ id: 'copied-post' }),
+      },
+      integration: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { id: 'added-channel', providerIdentifier: 'linkedin' },
+          ]),
+      },
+      pipelineQueueItemSkippedIntegration: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    };
+    const pipelineFindMany = jest.fn().mockResolvedValue(pipelines);
+    const itemFindMany = jest.fn().mockResolvedValue(items);
+    const repository = new PipelineRepository(
+      { model: { pipeline: { findMany: pipelineFindMany } } } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: { pipelineQueueItem: { findMany: itemFindMany } } } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      {
+        model: {
+          $transaction: jest.fn(async (callback: any) => callback(tx)),
+        },
+      } as any
+    );
+    return { repository, tx, pipelineFindMany, itemFindMany };
+  };
+  const loopStartedAt = new Date('2026-08-10T00:00:00.000Z');
+  const loopSourcePost = (integrationId = 'channel') => ({
+    id: `root-${integrationId}`,
+    parentPostId: null,
+    integrationId,
+    content: 'Hello',
+    delay: 0,
+    settings: '{}',
+    image: '[]',
+    creationMethod: 'API',
+    tags: [],
+  });
+  const loopItem = (id: string, scheduledFor: string) => ({
+    id,
+    slotExecutions: [{ scheduledFor: new Date(scheduledFor) }],
+  });
+
+  it('refills an empty looping queue in publishing order and marks what it copied', async () => {
+    const { repository, tx, pipelineFindMany, itemFindMany } =
+      createLoopRepository({
+        items: [
+          loopItem('second', '2026-08-12T10:00:00.000Z'),
+          loopItem('first', '2026-08-11T10:00:00.000Z'),
+        ],
+      });
+
+    await expect(repository.refillLoopedQueues()).resolves.toEqual({
+      created: 2,
+      failed: 0,
+    });
+    expect(pipelineFindMany.mock.calls[0][0].where).toEqual({
+      active: true,
+      deletedAt: null,
+      loopStartedAt: { not: null },
+      queueItems: { none: { status: 'QUEUED', deletedAt: null } },
+      integrations: {
+        every: {
+          integration: {
+            deletedAt: null,
+            disabled: false,
+            refreshNeeded: false,
+          },
+        },
+      },
+    });
+    expect(itemFindMany.mock.calls[0][0].where).toMatchObject({
+      pipelineId: 'pipeline',
+      loopedAt: null,
+      intervalInDays: null,
+      deletedAt: null,
+      slotExecutions: { some: { scheduledFor: { gte: loopStartedAt } } },
+    });
+    expect(
+      tx.pipelineQueueItem.update.mock.calls.map(([call]: any) => call)
+    ).toEqual([
+      { where: { id: 'first' }, data: { loopedAt: expect.any(Date) } },
+      { where: { id: 'second' }, data: { loopedAt: expect.any(Date) } },
+    ]);
+    expect(tx.pipelineQueueItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        pipelineId: 'pipeline',
+        status: 'QUEUED',
+      }),
+    });
+    expect(tx.post.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        state: 'DRAFT',
+        pipelineQueueItemId: 'copy-1',
+      }),
+    });
+  });
+
+  it('copies nothing when the loop was turned off or the item was already copied', async () => {
+    for (const changed of [{ pipeline: null }, { item: null }]) {
+      const { repository, tx } = createLoopRepository({
+        items: [loopItem('item', '2026-08-11T10:00:00.000Z')],
+        ...changed,
+      });
+
+      await expect(repository.refillLoopedQueues()).resolves.toEqual({
+        created: 0,
+        failed: 0,
+      });
+      expect(tx.pipelineQueueItem.create).not.toHaveBeenCalled();
+      expect(tx.pipelineQueueItem.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps refilling when one looped item cannot be copied', async () => {
+    const { repository, tx } = createLoopRepository({
+      items: [
+        loopItem('broken', '2026-08-11T10:00:00.000Z'),
+        loopItem('working', '2026-08-12T10:00:00.000Z'),
+      ],
+    });
+    tx.post.findMany.mockRejectedValueOnce(new Error('copy failed'));
+
+    await expect(repository.refillLoopedQueues()).resolves.toEqual({
+      created: 1,
+      failed: 1,
+    });
+  });
+
+  it('matches a looped copy to the current Pipeline channels', async () => {
+    const { repository, tx } = createLoopRepository({
+      items: [loopItem('item', '2026-08-11T10:00:00.000Z')],
+      pipeline: {
+        integrations: [
+          { integrationId: 'channel' },
+          { integrationId: 'added-channel' },
+          { integrationId: 'skipped-channel' },
+        ],
+      },
+      item: {
+        posts: [
+          { integrationId: 'channel' },
+          { integrationId: 'removed-channel' },
+        ],
+        skippedIntegrations: [{ integrationId: 'skipped-channel' }],
+      },
+      sourcePosts: [loopSourcePost(), loopSourcePost('removed-channel')],
+    });
+    tx.pipelineQueueItem.findMany.mockImplementation(async ({ where }: any) =>
+      where.id === 'copy-1'
+        ? [
+            {
+              id: 'copy-1',
+              posts: [{ ...loopSourcePost(), state: 'DRAFT', group: 'copy' }],
+            },
+          ]
+        : []
+    );
+
+    await repository.refillLoopedQueues();
+
+    expect(
+      tx.post.create.mock.calls.map(([{ data }]: any) => data.integrationId)
+    ).toEqual(['channel', 'added-channel']);
+  });
+
+  it('keeps the original loop start when looping is turned on twice', async () => {
+    const update = jest.fn(async ({ data }) => ({ id: 'pipeline', ...data }));
+    const findFirst = jest
+      .fn()
+      .mockResolvedValueOnce({ id: 'pipeline', loopStartedAt: null })
+      .mockResolvedValueOnce({ id: 'pipeline', loopStartedAt })
+      .mockResolvedValueOnce({ id: 'pipeline', loopStartedAt })
+      .mockResolvedValueOnce(null);
+    const repository = new PipelineRepository(
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      { model: {} } as any,
+      {
+        model: {
+          $transaction: jest.fn(async (callback: any) =>
+            callback({ pipeline: { findFirst, update } })
+          ),
+        },
+      } as any
+    );
+    const service = new PipelineService(repository, {} as any, {} as any);
+
+    await expect(service.setLoop('org', 'pipeline', true)).resolves.toEqual({
+      loopQueue: true,
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    await expect(service.setLoop('org', 'pipeline', true)).resolves.toEqual({
+      loopQueue: true,
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    await expect(service.setLoop('org', 'pipeline', false)).resolves.toEqual({
+      loopQueue: false,
+    });
+    await expect(service.setLoop('org', 'missing', true)).rejects.toThrow(
+      'Pipeline not found'
     );
   });
 

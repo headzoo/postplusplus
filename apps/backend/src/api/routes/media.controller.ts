@@ -20,6 +20,7 @@ import { ApiTags } from '@nestjs/swagger';
 import handleR2Upload from '@gitroom/nestjs-libraries/upload/r2.uploader';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CustomFileValidationPipe } from '@gitroom/nestjs-libraries/upload/custom.upload.validation';
+import { CAPTIONS_UPLOAD_MAX_BYTES } from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
 import { SubscriptionService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { SaveMediaInformationDto } from '@gitroom/nestjs-libraries/dtos/media/save.media.information.dto';
@@ -175,6 +176,16 @@ export class MediaController {
       getFile.path,
       originalName
     );
+  }
+
+  @Post('/upload-captions')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: CAPTIONS_UPLOAD_MAX_BYTES },
+    })
+  )
+  uploadCaptions(@UploadedFile('file') file: Express.Multer.File) {
+    return this._mediaService.uploadCaptions(file);
   }
 
   @Get('/gifs/trending')

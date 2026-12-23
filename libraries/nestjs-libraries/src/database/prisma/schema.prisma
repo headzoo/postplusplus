@@ -336,6 +336,7 @@ model Media {
   type               String              @default("image")
   thumbnail          String?
   alt                String?
+  captions           Json?
   thumbnailTimestamp Int?
   hidden             Boolean             @default(false)
   organization            Organization              @relation(fields: [organizationId], references: [id])
@@ -1056,6 +1057,7 @@ model Pipeline {
   color             String                    @default("#612BD3")
   active            Boolean                   @default(true)
   scheduleRevision  Int                       @default(1)
+  loopStartedAt     DateTime?
   deletedAt         DateTime?
   createdAt         DateTime                  @default(now())
   updatedAt         DateTime                  @updatedAt
@@ -1117,6 +1119,7 @@ model PipelineQueueItem {
   error               String?
   intervalInDays      Int?
   repeatAt            DateTime?
+  loopedAt            DateTime?
   createdAt           DateTime                              @default(now())
   updatedAt           DateTime                              @updatedAt
   pipeline            Pipeline                              @relation(fields: [pipelineId], references: [id])

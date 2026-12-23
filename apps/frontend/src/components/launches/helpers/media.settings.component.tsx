@@ -12,6 +12,33 @@ import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { MagicWandIcon } from '@gitroom/frontend/components/ui/icons';
 import { Button } from '@gitroom/react/form/button';
+import { Select } from '@gitroom/react/form/select';
+
+type MediaCaptions = { path: string; language: string };
+
+// Two-letter codes only: X doesn't accept anything longer
+const captionLanguages = [
+  { code: 'en', name: 'English' },
+  { code: 'ar', name: 'Arabic' },
+  { code: 'zh', name: 'Chinese' },
+  { code: 'nl', name: 'Dutch' },
+  { code: 'fr', name: 'French' },
+  { code: 'de', name: 'German' },
+  { code: 'he', name: 'Hebrew' },
+  { code: 'hi', name: 'Hindi' },
+  { code: 'id', name: 'Indonesian' },
+  { code: 'it', name: 'Italian' },
+  { code: 'ja', name: 'Japanese' },
+  { code: 'ko', name: 'Korean' },
+  { code: 'pl', name: 'Polish' },
+  { code: 'pt', name: 'Portuguese' },
+  { code: 'ru', name: 'Russian' },
+  { code: 'es', name: 'Spanish' },
+  { code: 'tr', name: 'Turkish' },
+  { code: 'uk', name: 'Ukrainian' },
+  { code: 'vi', name: 'Vietnamese' },
+];
+
 const postUrlEmitter = new EventEmitter();
 
 export const MediaSettingsLayout = () => {
@@ -309,6 +336,7 @@ export const MediaComponentInner: FC<{
         path: string;
         thumbnail: string;
         alt: string;
+        captions?: MediaCaptions | null;
         thumbnailTimestamp?: number;
       }
     | undefined;
@@ -332,6 +360,11 @@ export const MediaComponentInner: FC<{
   const [thumbnailTimestamp, setThumbnailTimestamp] = useState<number | null>(
     props.media?.thumbnailTimestamp || null
   );
+  const captionsInputRef = useRef<HTMLInputElement>(null);
+  const [captions, setCaptions] = useState<MediaCaptions | null>(
+    props.media?.captions || null
+  );
+  const [uploadingCaptions, setUploadingCaptions] = useState(false);
 
   useEffect(() => {
     setActivateExitButton(false);
@@ -365,13 +398,56 @@ export const MediaComponentInner: FC<{
           alt: altText,
           thumbnail: path,
           thumbnailTimestamp: thumbnailTimestamp,
+          captions,
         }),
       })
     ).json();
 
     onSelect(media);
     onClose();
-  }, [altText, newThumbnail, thumbnail, thumbnailTimestamp]);
+  }, [altText, newThumbnail, thumbnail, thumbnailTimestamp, captions]);
+
+  const uploadCaptions = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) {
+        return;
+      }
+
+      const fallback = t(
+        'failed_to_upload_captions',
+        'Failed to upload the captions'
+      );
+      setUploadingCaptions(true);
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const response = await newFetch('/media/upload-captions', {
+          method: 'POST',
+          body: formData,
+        });
+        const body = await response.json();
+        if (!response.ok || !body?.path) {
+          toaster.show(
+            typeof body?.message === 'string' ? body.message : fallback,
+            'warning'
+          );
+          return;
+        }
+
+        setCaptions((current) => ({
+          path: body.path,
+          language: current?.language || 'en',
+        }));
+      } catch {
+        toaster.show(fallback, 'warning');
+      } finally {
+        setUploadingCaptions(false);
+      }
+    },
+    [newFetch, t, toaster]
+  );
 
   const generateAlt = useCallback(async () => {
     if (!media?.id || generating || loading) {
@@ -454,7 +530,75 @@ export const MediaComponentInner: FC<{
       </div>
       {hasExtension(media?.path, 'mp4') && (
         <>
-          {/* Alt Text Input */}
+          {!isEditingThumbnail && (
+            <div className="flex flex-col space-y-2 min-w-0">
+              <span className="text-sm text-textColor font-medium">
+                {t('captions', 'Captions')}
+              </span>
+              <span className="text-sm text-textColor opacity-70">
+                {t(
+                  'captions_description',
+                  'A .srt or .vtt file, shown on X and Bluesky.'
+                )}
+              </span>
+              <input
+                ref={captionsInputRef}
+                type="file"
+                accept=".srt,.vtt"
+                className="hidden"
+                onChange={uploadCaptions}
+              />
+              {captions && (
+                <Select
+                  label={t('captions_language', 'Captions language')}
+                  name="captionsLanguage"
+                  disableForm={true}
+                  hideErrors={true}
+                  value={captions.language}
+                  onChange={(e) =>
+                    setCaptions({ ...captions, language: e.target.value })
+                  }
+                >
+                  {!captionLanguages.some(
+                    (p) => p.code === captions.language
+                  ) && (
+                    <option value={captions.language}>
+                      {captions.language}
+                    </option>
+                  )}
+                  {captionLanguages.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  disabled={loading || uploadingCaptions}
+                  onClick={() => captionsInputRef.current?.click()}
+                  className="bg-third text-textColor px-4 sm:px-6 py-2 rounded-lg hover:bg-opacity-80 transition-all flex-1 min-w-0 border border-tableBorder"
+                >
+                  {uploadingCaptions
+                    ? t('uploading', 'Uploading...')
+                    : captions
+                    ? t('replace_captions', 'Replace Captions')
+                    : t('add_captions', 'Add Captions')}
+                </button>
+                {captions && (
+                  <button
+                    type="button"
+                    disabled={loading || uploadingCaptions}
+                    onClick={() => setCaptions(null)}
+                    className="bg-red-600 text-white px-4 sm:px-6 py-2 rounded-lg hover:bg-opacity-80 transition-all flex-1 min-w-0 border border-red-700"
+                  >
+                    {t('remove_captions', 'Remove Captions')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           <div>
             {!isEditingThumbnail ? (
               <div className="flex flex-col">
@@ -559,7 +703,7 @@ export const MediaComponentInner: FC<{
           </button>
           <button
             onClick={save}
-            disabled={loading || generating}
+            disabled={loading || generating || uploadingCaptions}
             className="flex-1 min-w-0 bg-forth text-white px-4 sm:px-6 py-2 rounded-lg hover:bg-opacity-80 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Save Changes

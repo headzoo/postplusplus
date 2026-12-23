@@ -137,6 +137,12 @@ export class PipelineStatusDto {
   active: boolean;
 }
 
+export class PipelineLoopDto {
+  @IsBoolean()
+  @IsDefined()
+  enabled: boolean;
+}
+
 export class PipelinePostDto extends OmitType(CreatePostDto, [
   'date',
 ] as const) {}

@@ -16,6 +16,7 @@ import { getPipelineRepeatDate } from './pipeline.schedule';
 const QUEUE_POSITION_INCREMENT = 1024;
 const TRANSACTION_ATTEMPTS = 3;
 const MAX_RECURRING_ITEMS_PER_SWEEP = 100;
+const MAX_LOOPED_ITEMS_PER_SWEEP = 100;
 
 class PipelineQueueChangedError extends Error {}
 class PipelineScheduleRevisionChangedError extends Error {}
@@ -96,6 +97,38 @@ const pipelinePostSelect = {
     },
   },
 } satisfies Prisma.PostSelect;
+
+// Items a looping Pipeline puts back into its queue: everything that left the
+// queue through a slot since the loop started and was not copied forward yet.
+const loopableQueueItemWhere = (loopStartedAt: Date) =>
+  ({
+    loopedAt: null,
+    intervalInDays: null,
+    deletedAt: null,
+    slotExecutions: { some: { scheduledFor: { gte: loopStartedAt } } },
+    posts: {
+      some: { parentPostId: null, deletedAt: null },
+      none: {
+        OR: [
+          { creationMethod: 'AUTOPOST' },
+          { platformDeletedAt: { not: null } },
+        ],
+      },
+    },
+    OR: [
+      { status: { in: ['PUBLISHED', 'FAILED'] } },
+      {
+        status: 'PUBLISHING',
+        posts: {
+          none: {
+            parentPostId: null,
+            deletedAt: null,
+            state: { not: 'PUBLISHED' },
+          },
+        },
+      },
+    ],
+  } satisfies Prisma.PipelineQueueItemWhereInput);
 
 const pipelineContextDocumentInclude = {
   contextDocument: {
@@ -711,6 +744,23 @@ export class PipelineRepository {
     });
   }
 
+  async setLoop(orgId: string, id: string, enabled: boolean) {
+    return this.withSerializableRetry(async (tx) => {
+      const pipeline = await tx.pipeline.findFirst({
+        where: { id, organizationId: orgId, deletedAt: null },
+        select: { id: true, loopStartedAt: true },
+      });
+      if (!pipeline || !!pipeline.loopStartedAt === enabled) {
+        return pipeline;
+      }
+      return tx.pipeline.update({
+        where: { id },
+        data: { loopStartedAt: enabled ? new Date() : null },
+        select: { id: true, loopStartedAt: true },
+      });
+    });
+  }
+
   async deletePipeline(orgId: string, id: string) {
     return this.withSerializableRetry(async (tx) => {
       const pipeline = await tx.pipeline.findFirst({
@@ -1270,13 +1320,20 @@ export class PipelineRepository {
       }
 
       if (item.status === 'PUBLISHED') {
-        return this.cloneQueueItemPostsToPipeline(
+        const queued = await this.cloneQueueItemPostsToPipeline(
           tx,
           orgId,
           item.id,
           item.pipelineId,
           item.pipeline
         );
+        if (queued) {
+          await tx.pipelineQueueItem.update({
+            where: { id: item.id },
+            data: { loopedAt: new Date() },
+          });
+        }
+        return queued;
       }
 
       const lastQueued = await tx.pipelineQueueItem.findFirst({
@@ -1453,9 +1510,146 @@ export class PipelineRepository {
       : null;
     await tx.pipelineQueueItem.update({
       where: { id: item.id },
-      data: { intervalInDays: null },
+      data: { intervalInDays: null, loopedAt: new Date() },
     });
     return !!repeated;
+  }
+
+  async refillLoopedQueues() {
+    const pipelines = await this._pipeline.model.pipeline.findMany({
+      where: {
+        active: true,
+        deletedAt: null,
+        loopStartedAt: { not: null },
+        queueItems: { none: { status: 'QUEUED', deletedAt: null } },
+        integrations: {
+          every: {
+            integration: {
+              ...activePipelineIntegrationWhere,
+              refreshNeeded: false,
+            },
+          },
+        },
+      },
+      orderBy: { id: 'asc' },
+      select: { id: true, loopStartedAt: true },
+    });
+    let created = 0;
+    let failed = 0;
+    for (const pipeline of pipelines) {
+      const remaining = MAX_LOOPED_ITEMS_PER_SWEEP - created - failed;
+      if (remaining <= 0) {
+        break;
+      }
+      const items = await this._queueItem.model.pipelineQueueItem.findMany({
+        where: {
+          pipelineId: pipeline.id,
+          ...loopableQueueItemWhere(pipeline.loopStartedAt!),
+        },
+        select: {
+          id: true,
+          slotExecutions: {
+            orderBy: { scheduledFor: 'desc' },
+            take: 1,
+            select: { scheduledFor: true },
+          },
+        },
+      });
+      const oldestFirst = items
+        .sort(
+          (first, second) =>
+            +first.slotExecutions[0].scheduledFor -
+            +second.slotExecutions[0].scheduledFor
+        )
+        .slice(0, remaining);
+      for (const { id } of oldestFirst) {
+        try {
+          const looped = await this.withSerializableRetry((tx) =>
+            this.loopQueueItem(tx, pipeline.id, id)
+          );
+          if (looped) {
+            created++;
+          }
+        } catch (error) {
+          failed++;
+        }
+      }
+    }
+    return { created, failed };
+  }
+
+  private async loopQueueItem(tx: any, pipelineId: string, itemId: string) {
+    const pipeline = await tx.pipeline.findFirst({
+      where: {
+        id: pipelineId,
+        active: true,
+        deletedAt: null,
+        loopStartedAt: { not: null },
+      },
+      select: {
+        organizationId: true,
+        timezone: true,
+        active: true,
+        loopStartedAt: true,
+        integrations: { select: { integrationId: true } },
+        scheduleSlots: {
+          orderBy: [{ dayOfWeek: 'asc' }, { minuteOfDay: 'asc' }],
+        },
+      },
+    });
+    if (!pipeline) {
+      return false;
+    }
+    const item = await tx.pipelineQueueItem.findFirst({
+      where: {
+        id: itemId,
+        pipelineId,
+        ...loopableQueueItemWhere(pipeline.loopStartedAt),
+      },
+      include: {
+        posts: {
+          where: { parentPostId: null, deletedAt: null },
+          select: { integrationId: true },
+        },
+        skippedIntegrations: { select: { integrationId: true } },
+      },
+    });
+    if (!item) {
+      return false;
+    }
+    const integrationIds: string[] = pipeline.integrations.map(
+      (entry: any) => entry.integrationId
+    );
+    const looped = await this.cloneQueueItemPostsToPipeline(
+      tx,
+      pipeline.organizationId,
+      item.id,
+      pipelineId,
+      pipeline,
+      undefined,
+      integrationIds
+    );
+    // Channels can be added to the Pipeline after the item was published.
+    const missingIntegrationIds = integrationIds.filter(
+      (id) =>
+        ![...item.posts, ...item.skippedIntegrations].some(
+          (entry: any) => entry.integrationId === id
+        )
+    );
+    if (looped && missingIntegrationIds.length) {
+      await this.backportAddedIntegrations(
+        tx,
+        pipeline.organizationId,
+        pipelineId,
+        missingIntegrationIds,
+        looped.id
+      );
+    }
+    await tx.pipelineQueueItem.update({
+      where: { id: item.id },
+      data: { loopedAt: new Date() },
+    });
+    return !!looped;
   }
 
   async stopRepeating(orgId: string, itemId: string) {
@@ -1550,7 +1744,8 @@ export class PipelineRepository {
     tx: any,
     orgId: string,
     pipelineId: string,
-    addedIntegrationIds: string[]
+    addedIntegrationIds: string[],
+    itemId?: string
   ) {
     const integrations = await tx.integration.findMany({
       where: {
@@ -1570,6 +1765,7 @@ export class PipelineRepository {
     const items = await tx.pipelineQueueItem.findMany({
       where: {
         pipelineId,
+        ...(itemId ? { id: itemId } : {}),
         status: { in: ['QUEUED', 'PUBLISHED', 'REMOVED', 'RECURRING'] },
         posts: { some: { deletedAt: null } },
       },
@@ -1657,7 +1853,8 @@ export class PipelineRepository {
       active: boolean;
       scheduleSlots: { dayOfWeek: number; minuteOfDay: number }[];
     },
-    repeat?: { intervalInDays: number; repeatAt: Date }
+    repeat?: { intervalInDays: number; repeatAt: Date },
+    keptIntegrationIds?: string[]
   ) {
     const sourcePosts = await tx.post.findMany({
       where: {
@@ -1672,7 +1869,11 @@ export class PipelineRepository {
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    const roots = sourcePosts.filter((post: any) => !post.parentPostId);
+    const roots = sourcePosts.filter(
+      (post: any) =>
+        !post.parentPostId &&
+        (!keptIntegrationIds || keptIntegrationIds.includes(post.integrationId))
+    );
     if (!roots.length) {
       return null;
     }

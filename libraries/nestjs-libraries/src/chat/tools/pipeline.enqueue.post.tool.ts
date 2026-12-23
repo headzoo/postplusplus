@@ -9,12 +9,14 @@ import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { AllProvidersSettings } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/all.providers.settings';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
 import {
+  ValidCaptionsExtension,
   ValidUrlExtension,
   ValidUrlPath,
 } from '@gitroom/helpers/utils/valid.url.path';
 
 const validUrlExtension = new ValidUrlExtension();
 const validUrlPath = new ValidUrlPath();
+const validCaptionsExtension = new ValidCaptionsExtension();
 
 // Same URL validation as MediaDto (valid.url.path) - each attachment must
 // point to an allowed upload domain and a supported file extension.
@@ -26,6 +28,43 @@ const attachmentUrl = z
   .refine((url) => validUrlExtension.validate(url, {} as any), {
     message: validUrlExtension.defaultMessage({} as any),
   });
+
+const captionsUrl = z
+  .string()
+  .refine((url) => validUrlPath.validate(url, {} as any), {
+    message: validUrlPath.defaultMessage({} as any),
+  })
+  .refine((url) => validCaptionsExtension.validate(url, {} as any), {
+    message: validCaptionsExtension.defaultMessage({} as any),
+  });
+
+const attachment = attachmentUrl.or(
+  z.object({
+    url: attachmentUrl,
+    alt: z.string().optional().describe('Alt text for the image or video'),
+    captions: z
+      .object({
+        path: captionsUrl.describe(
+          'The path returned by the public API route /public/v1/upload-captions'
+        ),
+        language: z
+          .string()
+          .regex(/^[a-z]{2}$/)
+          .describe('Two-letter language code, for example en'),
+      })
+      .optional()
+      .describe('Captions for a video, used by X and Bluesky'),
+  })
+);
+
+const toMedia = (item: z.infer<typeof attachment>) =>
+  typeof item === 'string'
+    ? { path: item }
+    : {
+        path: item.url,
+        ...(item.alt ? { alt: item.alt } : {}),
+        ...(item.captions ? { captions: item.captions } : {}),
+      };
 
 const formatExceptionMessage = (error: unknown) => {
   if (error instanceof HttpException) {
@@ -104,8 +143,10 @@ If the tool returns errors, fix the parameters and retry without asking again.
                         "The content of the post, HTML, Each line must be wrapped in <p> here is the possible tags: h1, h2, h3, u, strong, li, ul, p (you can't have u and strong together)"
                       ),
                     attachments: z
-                      .array(attachmentUrl)
-                      .describe('The image of the post (URLS)'),
+                      .array(attachment)
+                      .describe(
+                        'The images or video of the post: URLs, or objects with a url plus alt text and video captions'
+                      ),
                   })
                 )
                 .describe(
@@ -209,9 +250,7 @@ If the tool returns errors, fix the parameters and retry without asking again.
                   settings,
                   value: platform.postsAndComments.map((p: any) => ({
                     content: p.content,
-                    image: (p.attachments || []).map((path: string) => ({
-                      path,
-                    })),
+                    image: (p.attachments || []).map(toMedia),
                   })),
                 },
               ]
@@ -271,10 +310,12 @@ If the tool returns errors, fix the parameters and retry without asking again.
                     content: p.content,
                     id: makeId(10),
                     delay: 0,
-                    image: (p.attachments || []).map((path: string) => ({
-                      id: makeId(10),
-                      path,
-                    })),
+                    image: (p.attachments || []).map(
+                      (item: z.infer<typeof attachment>) => ({
+                        id: makeId(10),
+                        ...toMedia(item),
+                      })
+                    ),
                   })),
                 };
               }),

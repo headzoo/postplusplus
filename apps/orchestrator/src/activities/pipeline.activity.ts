@@ -36,6 +36,7 @@ export class PipelineActivity {
   ): Promise<DiscoverDuePipelineSlotsResponse> {
     if (!request.after) {
       await this.materializeRecurringItems(request);
+      await this.refillLoopedQueues(request);
     }
     try {
       const discovered =
@@ -85,6 +86,31 @@ export class PipelineActivity {
         scheduleKey: 'post-workflows',
         level: 'ERROR',
         message: 'Failed to create recurring pipeline repeats',
+        meta: {
+          nowUtc: request.nowUtc,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async refillLoopedQueues(request: DiscoverDuePipelineSlotsRequest) {
+    try {
+      const { created, failed } =
+        await this._pipelineRepository.refillLoopedQueues();
+      if (created > 0 || failed > 0) {
+        await this._adminScheduleLogService.append({
+          scheduleKey: 'post-workflows',
+          ...(failed > 0 ? { level: 'ERROR' as const } : {}),
+          message: `Returned ${created} post(s) to looping pipeline queues`,
+          meta: { nowUtc: request.nowUtc, created, failed },
+        });
+      }
+    } catch (error) {
+      await this._adminScheduleLogService.append({
+        scheduleKey: 'post-workflows',
+        level: 'ERROR',
+        message: 'Failed to refill looping pipeline queues',
         meta: {
           nowUtc: request.nowUtc,
           error: error instanceof Error ? error.message : String(error),

@@ -16,6 +16,7 @@ import {
   CustomFileValidationPipe,
   getMaxSize,
 } from '@gitroom/nestjs-libraries/upload/custom.upload.validation';
+import { CAPTIONS_UPLOAD_MAX_BYTES } from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
 import { ApiTags } from '@nestjs/swagger';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { Organization } from '@prisma/client';
@@ -64,6 +65,7 @@ import { PostValidationException } from '@gitroom/backend/api/routes/posts.valid
 import { timer } from '@gitroom/helpers/utils/timer';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import { isXPremium } from '@gitroom/helpers/utils/count.length';
+import { PipelineService } from '@gitroom/nestjs-libraries/database/prisma/pipelines/pipeline.service';
 import { ConversionService } from '@gitroom/nestjs-libraries/database/prisma/conversions/conversion.service';
 import { IngestGoalDto } from '@gitroom/nestjs-libraries/dtos/conversions/ingest-goal.dto';
 import { ResolveSupportConversionDto } from '@gitroom/nestjs-libraries/dtos/conversions/resolve-support.dto';
@@ -82,7 +84,8 @@ export class PublicIntegrationsController {
     private _notificationService: NotificationService,
     private _integrationManager: IntegrationManager,
     private _refreshIntegrationService: RefreshIntegrationService,
-    private _conversionService: ConversionService
+    private _conversionService: ConversionService,
+    private _pipelineService: PipelineService
   ) {}
 
   @Post('/upload')
@@ -167,6 +170,52 @@ export class PublicIntegrationsController {
       getFile.originalname,
       getFile.path
     );
+  }
+
+  @Post('/upload-captions')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: CAPTIONS_UPLOAD_MAX_BYTES },
+    })
+  )
+  uploadCaptions(@UploadedFile('file') file: Express.Multer.File) {
+    Sentry.metrics.count('public_api-request', 1);
+    return this._mediaService.uploadCaptions(file);
+  }
+
+  @Get('/pipelines')
+  async getPipelines(@GetOrgFromRequest() org: Organization) {
+    Sentry.metrics.count('public_api-request', 1);
+    return (await this._pipelineService.getPipelines(org.id)).map((p) => ({
+      id: p.id,
+      name: p.name,
+      active: p.active,
+      timezone: p.timezone,
+      channels: p.channels.map((channel) => ({
+        id: channel.id,
+        name: channel.name,
+        identifier: channel.identifier,
+        profile: channel.display,
+      })),
+      queueCount: p.queueCount,
+      nextSlot: p.nextSlot,
+      projectedEnqueueFor: p.projectedEnqueueFor,
+    }));
+  }
+
+  @Post('/pipelines/enqueue')
+  enqueuePipelinePost(
+    @GetOrgFromRequest() org: Organization,
+    @Body() rawBody: any
+  ) {
+    Sentry.metrics.count('public_api-request', 1);
+    if (!rawBody?.pipelineId || typeof rawBody.pipelineId !== 'string') {
+      throw new HttpException({ msg: 'pipelineId is required' }, 400);
+    }
+
+    // Match /posts: validate in the service layer after mapTypeToPost adds
+    // settings.__type from the integration — not via controller DTO validation.
+    return this._pipelineService.enqueue(org.id, rawBody);
   }
 
   @Get('/find-slot/:id')

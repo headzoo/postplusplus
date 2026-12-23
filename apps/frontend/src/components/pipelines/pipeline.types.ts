@@ -28,6 +28,7 @@ export interface PipelineSummary {
   timezone: string;
   color: string;
   active: boolean;
+  loopQueue: boolean;
   scheduleRevision: number;
   channels: Integrations[];
   queueCount: number;

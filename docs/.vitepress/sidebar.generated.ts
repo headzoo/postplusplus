@@ -146,6 +146,10 @@ export const sidebar: DefaultTheme.SidebarItem[] =
         "link": "/public-api#route-surface"
       },
       {
+        "text": "Add A Video To A Pipeline",
+        "link": "/public-api#add-a-video-to-a-pipeline"
+      },
+      {
         "text": "Authentication",
         "link": "/public-api#authentication"
       },

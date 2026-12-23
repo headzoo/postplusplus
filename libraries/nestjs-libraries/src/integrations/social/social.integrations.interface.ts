@@ -415,7 +415,13 @@ export type PostResponse = {
 export type PendingCheckResponse =
   | { status: 'pending'; pendingData: any }
   | { status: 'ready'; pendingData: any }
-  | { status: 'completed'; postId: string; releaseURL: string };
+  | {
+      status: 'completed';
+      postId: string;
+      releaseURL: string;
+      // Published, but not entirely as asked: shown to the user
+      warning?: string;
+    };
 
 export type PostDetails<T = any> = {
   id: string;
@@ -442,8 +448,14 @@ export type MediaContent = {
   type: 'image' | 'video'; // Type of the media content
   path: string;
   alt?: string;
+  captions?: MediaCaptions;
   thumbnail?: string;
   thumbnailTimestamp?: number;
+};
+
+export type MediaCaptions = {
+  path: string; // Always a WebVTT file
+  language: string; // Two-letter code
 };
 
 export type FetchPageInformationResult = {

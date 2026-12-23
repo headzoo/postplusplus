@@ -623,10 +623,18 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                 content: value.content,
                 delay: value.delay || 0,
                 image: mediaItems.map(
-                  ({ id, path, alt, thumbnail, thumbnailTimestamp }: any) => ({
+                  ({
                     id,
                     path,
                     alt,
+                    captions,
+                    thumbnail,
+                    thumbnailTimestamp,
+                  }: any) => ({
+                    id,
+                    path,
+                    alt,
+                    captions,
                     thumbnail,
                     thumbnailTimestamp,
                   })

@@ -24,6 +24,7 @@ import {
   MovePipelineQueueItemDto,
   MovePipelineScheduleSlotDto,
   PipelineItemActionDto,
+  PipelineLoopDto,
   PipelineStatusDto,
   QueuePipelineItemAtEndDto,
   ReorderPipelineQueueDto,
@@ -200,6 +201,15 @@ export class PipelinesController {
     @Body() body: PipelineStatusDto
   ) {
     return this._pipelineService.setActive(org.id, id, body.active);
+  }
+
+  @Post('/:id/loop')
+  setLoop(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body() body: PipelineLoopDto
+  ) {
+    return this._pipelineService.setLoop(org.id, id, body.enabled);
   }
 
   @Delete('/:id')

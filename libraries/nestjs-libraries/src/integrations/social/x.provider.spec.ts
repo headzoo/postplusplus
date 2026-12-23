@@ -1,3 +1,9 @@
+jest.mock('@gitroom/helpers/utils/read.or.fetch', () => ({
+  readOrFetch: jest.fn(),
+}));
+
+import sharp from 'sharp';
+import { readOrFetch } from '@gitroom/helpers/utils/read.or.fetch';
 import { XProvider } from './x.provider';
 
 describe('XProvider quote post references', () => {
@@ -12,6 +18,7 @@ describe('XProvider quote post references', () => {
     (provider as any).uploadMediaEntries = jest.fn().mockResolvedValue({
       media: { root: [] },
       processingIds: [],
+      captions: [],
     });
 
     const [pending] = await provider.postPending(
@@ -146,5 +153,150 @@ describe('XProvider quote post references', () => {
         relatedObjectId: 'original-status',
       })
     ).toBeUndefined();
+  });
+});
+
+describe('XProvider captions and alt text', () => {
+  const integration = { id: 'integration-1', profile: 'postplusplus' } as any;
+  const captions = { path: 'https://cdn.example.com/a.vtt', language: 'en' };
+
+  const setup = () => {
+    const client = {
+      v2: {
+        get: jest.fn(),
+        post: jest.fn().mockResolvedValue({}),
+        uploadMedia: jest.fn().mockResolvedValue('uploaded-1'),
+        createMediaMetadata: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const provider = new XProvider();
+    (provider as any).getClient = jest.fn().mockResolvedValue(client);
+    (provider as any).uploadVideoInChunks = jest
+      .fn()
+      .mockResolvedValue({ mediaId: 'video-1', processing: true });
+    (provider as any).fetch = jest.fn().mockResolvedValue({
+      json: jest.fn().mockResolvedValue({ data: { id: 'new-tweet' } }),
+    });
+    return { client, provider };
+  };
+
+  const start = async (provider: XProvider, media: any[]) =>
+    (
+      await provider.postPending(
+        'user',
+        'token:secret',
+        [{ id: 'root', message: 'Watch this', settings: {}, media }] as any,
+        integration
+      )
+    )[0].pendingData;
+
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    (readOrFetch as jest.Mock).mockResolvedValue(
+      Buffer.from('WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n')
+    );
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('adds the captions once, only after the video is processed', async () => {
+    const { client, provider } = setup();
+    const pendingData = await start(provider, [
+      { path: 'https://cdn.example.com/a.mp4', alt: 'A family', captions },
+    ]);
+    expect(client.v2.createMediaMetadata).not.toHaveBeenCalled();
+
+    client.v2.get.mockResolvedValueOnce({
+      data: { processing_info: { state: 'in_progress' } },
+    });
+    const waiting = await provider.checkPostStatus(
+      'token:secret',
+      pendingData,
+      integration
+    );
+    expect(waiting.status).toBe('pending');
+    expect(client.v2.uploadMedia).not.toHaveBeenCalled();
+
+    client.v2.get.mockResolvedValue({
+      data: { processing_info: { state: 'succeeded' } },
+    });
+    const ready = (await provider.checkPostStatus(
+      'token:secret',
+      (waiting as any).pendingData,
+      integration
+    )) as any;
+
+    expect(ready.status).toBe('ready');
+    expect(client.v2.uploadMedia.mock.calls[0][0].toString()).toBe(
+      '1\n00:00:00,000 --> 00:00:01,000\nHello\n'
+    );
+    expect(client.v2.uploadMedia.mock.calls[0][1]).toEqual({
+      media_type: 'text/srt',
+      media_category: 'subtitles',
+    });
+    expect(client.v2.post).toHaveBeenCalledWith('media/subtitles', {
+      id: 'video-1',
+      media_category: 'TweetVideo',
+      subtitles: {
+        id: 'uploaded-1',
+        language_code: 'EN',
+        display_name: 'English',
+      },
+    });
+
+    await provider.checkPostStatus(
+      'token:secret',
+      ready.pendingData,
+      integration
+    );
+    expect(client.v2.uploadMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes without captions and warns when X refuses them', async () => {
+    const { client, provider } = setup();
+    const pendingData = await start(provider, [
+      { path: 'https://cdn.example.com/a.mp4', captions },
+    ]);
+    client.v2.get.mockResolvedValue({ data: {} });
+    client.v2.post.mockRejectedValue(new Error('Subtitles refused'));
+
+    const ready = (await provider.checkPostStatus(
+      'token:secret',
+      pendingData,
+      integration
+    )) as any;
+    const result = await provider.finalizePost(
+      'token:secret',
+      { ...ready.pendingData, attempting: true, confirmed: true },
+      integration
+    );
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        status: 'completed',
+        postId: 'new-tweet',
+        warning: expect.stringContaining('without captions: Subtitles refused'),
+      })
+    );
+  });
+
+  it('sends the alt text of images', async () => {
+    const { client, provider } = setup();
+    (readOrFetch as jest.Mock).mockResolvedValue(
+      await sharp({
+        create: { width: 2, height: 2, channels: 3, background: '#fff' },
+      })
+        .png()
+        .toBuffer()
+    );
+
+    const pendingData = await start(provider, [
+      { path: 'https://cdn.example.com/a.png', alt: 'A chicken' },
+    ]);
+
+    expect(pendingData.mediaIds).toEqual(['uploaded-1']);
+    expect(client.v2.createMediaMetadata).toHaveBeenCalledWith('uploaded-1', {
+      alt_text: { text: 'A chicken' },
+    });
   });
 });

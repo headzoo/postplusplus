@@ -50,7 +50,7 @@ From the post composer on the [Calendar](/help/calendar#scheduling):
 2. Channels lock to the Pipeline’s set; the date picker becomes the projected next slot.
 3. Click **Add to Pipeline** — toast **Added to Pipeline**.
 
-There is no “add blank item” button on the Queue panel itself; content enters through the composer (or RSS autopost).
+There is no “add blank item” button on the Queue panel itself; content enters through the composer, RSS autopost, or the public API.
 
 ## Manage the queue
 
@@ -64,6 +64,22 @@ On the Pipeline detail **Queue**:
 - Cards show **Pipeline time:** for the projected slot.
 
 **Remove** takes the item out of the Pipeline but keeps posts as drafts. **Delete** soft-deletes the channel posts. **Publish now** detaches and publishes immediately. Drag a projected item onto the calendar to pin it to an exact time (detaches from the Pipeline). Scheduling a published item clones it back into the queue for the next available recurring slot while keeping the published history entry.
+
+## Loop the queue
+
+Turn on **Loop queue** in the **Queue** header to keep a Pipeline posting after its queue runs out. When the queue is empty, the posts it published go back in, in the same order, and the cycle starts again.
+
+- Only posts that go out **after you turn it on** are looped. Older published posts stay in history.
+- Posts that **failed** come back too, and are tried again on the next pass.
+- **Not looped:** posts from Pipeline autopost, posts with their own repeat interval, posts you deleted, and posts a [Rule](/help/rules) removed from the platform.
+- New posts join the end of the current queue and are part of later passes.
+- To take a post out of the loop, **Remove** or **Delete** it while it is queued. Edits to a queued post carry into later passes.
+- The queue does not refill while the Pipeline is paused, or while one of its channels is disabled or needs reconnecting.
+- Turning it off stops refills. Posts already queued still publish once.
+
+A short queue on a busy schedule repeats often, and some platforms reject or limit duplicate posts. To remove a channel from a looping Pipeline, turn **Loop queue** off and clear the queue first.
+
+To repeat **one** post on a fixed interval instead, use **Repeat Post Every...** in the composer. Those posts appear under **Recurring** and take the first open slot once their interval has passed.
 
 ## Pipeline autopost
 

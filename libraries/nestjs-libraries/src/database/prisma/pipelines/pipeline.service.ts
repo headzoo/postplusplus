@@ -61,6 +61,7 @@ export class PipelineService {
         timezone: pipeline.timezone,
         color: pipeline.color,
         active: pipeline.active,
+        loopQueue: !!pipeline.loopStartedAt,
         scheduleRevision: pipeline.scheduleRevision,
         channels: pipeline.integrations.map(({ integration }) =>
           this.toComposerIntegration(integration)
@@ -251,6 +252,7 @@ export class PipelineService {
       timezone: pipeline.timezone,
       color: pipeline.color,
       active: pipeline.active,
+      loopQueue: !!pipeline.loopStartedAt,
       scheduleRevision: pipeline.scheduleRevision,
       scheduleSlots: this.toScheduleSlots(pipeline.scheduleSlots),
       channels: pipeline.integrations.map(({ integration }) =>
@@ -481,6 +483,12 @@ export class PipelineService {
     const result = await this._pipelineRepository.setActive(orgId, id, active);
     if (!result.count) throw new NotFoundException('Pipeline not found');
     return { active };
+  }
+
+  async setLoop(orgId: string, id: string, enabled: boolean) {
+    const pipeline = await this._pipelineRepository.setLoop(orgId, id, enabled);
+    if (!pipeline) throw new NotFoundException('Pipeline not found');
+    return { loopQueue: !!pipeline.loopStartedAt };
   }
 
   async deletePipeline(orgId: string, id: string) {

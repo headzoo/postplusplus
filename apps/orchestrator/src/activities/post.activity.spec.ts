@@ -403,3 +403,62 @@ describe('PostActivity V108 legacy plug compatibility', () => {
     expect(processPlugs).toHaveBeenCalledWith(payload);
   });
 });
+
+describe('PostActivity.finalizePost warnings', () => {
+  const integration = {
+    id: 'int-1',
+    organizationId: 'org-1',
+    name: 'My X',
+    providerIdentifier: 'x',
+    token: 'token',
+  } as any;
+  const completed = {
+    status: 'completed',
+    postId: 'post',
+    releaseURL: 'https://x.com/me/status/1',
+  };
+
+  const finalize = async (result: any, inAppNotification: jest.Mock) =>
+    new PostActivity(
+      {} as any,
+      { inAppNotification } as any,
+      {
+        getSocialIntegration: jest.fn().mockReturnValue({
+          name: 'X',
+          finalizePost: jest.fn().mockResolvedValue(result),
+        }),
+      } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any
+    ).finalizePost(integration, {});
+
+  it('notifies only when the published post has a warning', async () => {
+    const notify = jest.fn().mockResolvedValue(undefined);
+    await finalize(completed, notify);
+    expect(notify).not.toHaveBeenCalled();
+
+    await finalize({ ...completed, warning: 'No captions.' }, notify);
+    expect(notify).toHaveBeenCalledWith(
+      'org-1',
+      expect.any(String),
+      expect.stringContaining('No captions.')
+    );
+  });
+
+  it('never fails a published post when the notification fails', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const notify = jest.fn().mockRejectedValue(new Error('down'));
+
+    await expect(
+      finalize({ ...completed, warning: 'No captions.' }, notify)
+    ).resolves.toEqual(expect.objectContaining({ postId: 'post' }));
+    jest.restoreAllMocks();
+  });
+});

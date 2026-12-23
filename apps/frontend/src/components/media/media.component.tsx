@@ -691,6 +691,14 @@ export const MediaBox: FC<{
                         {t('alt', 'ALT')}
                       </div>
                     )}
+                    {!!media.captions && (
+                      <div
+                        className="absolute bottom-[10px] end-[10px] z-[100] pointer-events-none bg-black/60 text-white text-[10px] font-[600] px-[4px] py-[1px] rounded-[4px] transition-opacity group-hover:opacity-0"
+                        title={t('captions', 'Captions')}
+                      >
+                        {t('captions_badge', 'CC')}
+                      </div>
+                    )}
                     <div className="w-full h-full rounded-[6px] overflow-hidden relative">
                       <div className="absolute z-[20] left-[50%] top-[50%] -translate-x-[50%] -translate-y-[50%]">
                         <div

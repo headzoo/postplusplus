@@ -154,6 +154,23 @@ class CloudflareStorage implements IUploadProvider {
     }
   }
 
+  // Text can't be sniffed like the other uploads: only pass captions that were
+  // rewritten by captions.upload.validation. The extension and type are fixed.
+  async uploadCaptions(vtt: string): Promise<string> {
+    const id = makeId(10);
+
+    await this._client.send(
+      new PutObjectCommand({
+        Bucket: this._bucketName,
+        Key: `${id}.vtt`,
+        Body: Buffer.from(vtt, 'utf8'),
+        ContentType: 'text/vtt',
+      })
+    );
+
+    return `${this._uploadUrl}/${id}.vtt`;
+  }
+
   // Implement the removeFile method from IUploadProvider
   async removeFile(filePath: string): Promise<void> {
     // const fileName = filePath.split('/').pop(); // Extract the filename from the path

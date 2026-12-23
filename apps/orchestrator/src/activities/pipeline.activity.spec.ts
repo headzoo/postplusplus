@@ -23,6 +23,9 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
         materializeRecurringItems: jest
           .fn()
           .mockResolvedValue({ created: 0, failed: 0 }),
+        refillLoopedQueues: jest
+          .fn()
+          .mockResolvedValue({ created: 0, failed: 0 }),
       } as any
     );
 
@@ -57,6 +60,9 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
         materializeRecurringItems: jest
           .fn()
           .mockResolvedValue({ created: 0, failed: 0 }),
+        refillLoopedQueues: jest
+          .fn()
+          .mockResolvedValue({ created: 0, failed: 0 }),
       } as any
     );
 
@@ -74,7 +80,7 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
     );
   });
 
-  it('creates recurring repeats once per tick before discovering slots', async () => {
+  it('creates recurring repeats and refills loops once per tick before discovering slots', async () => {
     const order: string[] = [];
     const discoverDueSlots = jest.fn(async () => {
       order.push('discover');
@@ -84,12 +90,16 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
       order.push('repeats');
       return { created: 2, failed: 0 };
     });
+    const refillLoopedQueues = jest.fn(async () => {
+      order.push('loops');
+      return { created: 3, failed: 0 };
+    });
     const append = jest.fn().mockResolvedValue(undefined);
     const activity = new PipelineActivity(
       { discoverDueSlots } as any,
       { append } as any,
       { inAppNotificationOnce: jest.fn() } as any,
-      { materializeRecurringItems } as any
+      { materializeRecurringItems, refillLoopedQueues } as any
     );
 
     await activity.discoverDuePipelineSlots({
@@ -102,15 +112,20 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
       after: { scheduledFor: '2026-08-22T00:00:00.000Z', pipelineId: 'p1' },
     });
 
-    expect(order).toEqual(['repeats', 'discover', 'discover']);
+    expect(order).toEqual(['repeats', 'loops', 'discover', 'discover']);
     expect(append).toHaveBeenCalledWith(
       expect.objectContaining({
         message: expect.stringContaining('2 recurring pipeline repeat'),
       })
     );
+    expect(append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('3 post(s) to looping'),
+      })
+    );
   });
 
-  it('still discovers slots when creating recurring repeats fails', async () => {
+  it('still discovers slots when creating recurring repeats or refilling loops fails', async () => {
     const discoverDueSlots = jest
       .fn()
       .mockResolvedValue({ candidates: [], next: undefined });
@@ -123,6 +138,9 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
         materializeRecurringItems: jest
           .fn()
           .mockRejectedValue(new Error('sweep failed')),
+        refillLoopedQueues: jest
+          .fn()
+          .mockRejectedValue(new Error('refill failed')),
       } as any
     );
 
@@ -136,6 +154,12 @@ describe('PipelineActivity.discoverDuePipelineSlots', () => {
       expect.objectContaining({
         level: 'ERROR',
         message: 'Failed to create recurring pipeline repeats',
+      })
+    );
+    expect(append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'ERROR',
+        message: 'Failed to refill looping pipeline queues',
       })
     );
   });

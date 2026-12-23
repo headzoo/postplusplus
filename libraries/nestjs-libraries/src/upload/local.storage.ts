@@ -3,6 +3,7 @@ import { mkdirSync, unlink, writeFileSync } from 'fs';
 import { isSafePublicHttpsUrl } from '@gitroom/nestjs-libraries/dtos/webhooks/webhook.url.validator';
 import { ssrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { parseDataUrl } from '@gitroom/nestjs-libraries/upload/data.url';
+import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { fromBuffer } = require('file-type');
 
@@ -111,6 +112,24 @@ export class LocalStorage implements IUploadProvider {
       console.error('Error uploading file to Local Storage:', err);
       throw err;
     }
+  }
+
+  // Text can't be sniffed like the other uploads: only pass captions that were
+  // rewritten by captions.upload.validation. The extension is fixed.
+  async uploadCaptions(vtt: string): Promise<string> {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+
+    const innerPath = `/${year}/${month}/${day}`;
+    const dir = `${this.uploadDirectory}${innerPath}`;
+    mkdirSync(dir, { recursive: true });
+
+    const filename = `${makeId(32)}.vtt`;
+    writeFileSync(`${dir}/${filename}`, vtt, 'utf8');
+
+    return process.env.FRONTEND_URL + '/uploads' + `${innerPath}/${filename}`;
   }
 
   async removeFile(filePath: string): Promise<void> {

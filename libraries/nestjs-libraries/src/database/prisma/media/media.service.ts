@@ -15,6 +15,7 @@ import {
 } from '@gitroom/backend/services/auth/permissions/permission.exception.class';
 import { GiphyService } from '@gitroom/nestjs-libraries/giphy/giphy.service';
 import { getMaxSize } from '@gitroom/nestjs-libraries/upload/custom.upload.validation';
+import { validateCaptionsUpload } from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
 import { ssrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { Readable } from 'stream';
 import { OpenGraphRepository } from '@gitroom/nestjs-libraries/database/prisma/media/open.graph.repository';
@@ -156,6 +157,12 @@ export class MediaService {
       originalName,
       hidden
     );
+  }
+
+  async uploadCaptions(file: Express.Multer.File) {
+    return {
+      path: await this.storage.uploadCaptions(validateCaptionsUpload(file)),
+    };
   }
 
   getMedia(org: string, page: number, search?: string) {

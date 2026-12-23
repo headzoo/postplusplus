@@ -20,11 +20,24 @@ Hover a thumbnail and open **Settings** (**Media Settings**):
 
 - **Alt Text (for accessibility)** — describe the image or video.
 - **Generate alt text with AI** — available when your plan includes AI; not used for mp4.
+- For video: **Add Captions** — a `.srt` or `.vtt` file, then pick the **Captions language**. Use **Replace Captions** or **Remove Captions** to change them. See [Captions](#captions).
 - For video: **Create Thumbnail** / **Edit Thumbnail**, scrub frames, **Select This Frame**, or **Clear Thumbnail**.
 
 Save with **Save Changes**, or **Cancel**.
 
 When you attach an image that has no alt text and AI is available, you may be asked **Generate alt text?** (**Yes, generate** / **No thanks**). An **ALT** badge on the grid means alt text is already set.
+
+A **CC** badge on the grid means a video has captions.
+
+## Captions
+
+Captions are sent with the video to **X** and **Bluesky**. Other channels ignore them.
+
+- One file per video, `.srt` or `.vtt`, up to 20,000 bytes (about 20 minutes of speech).
+- If X or Bluesky does not accept the captions, the video is still published without them, and you get a notification.
+- Captions already in a post do not change when you edit the video in the library. Open the video’s settings from the post instead.
+
+Alt text for a video is sent to **Bluesky**. X supports alt text for images only.
 
 ## Use media in posts
 

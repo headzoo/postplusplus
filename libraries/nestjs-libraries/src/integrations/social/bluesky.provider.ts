@@ -8,6 +8,8 @@ import {
   FollowerPage,
   FollowerQuery,
   FollowerSort,
+  MediaCaptions,
+  MediaContent,
   MemberPostsPage,
   MemberPostsQuery,
   PendingCheckResponse,
@@ -52,6 +54,8 @@ import { timer } from '@gitroom/helpers/utils/timer';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
+import { readOrFetch } from '@gitroom/helpers/utils/read.or.fetch';
+import { toVttCaptions } from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
 
 dayjs.extend(utc);
 
@@ -179,13 +183,56 @@ async function getVideoJobStatus(
   return status.jobStatus;
 }
 
+// Captions never stop a post: when Bluesky doesn't take them, the video goes
+// out without them and the caller gets a warning to show.
+async function buildVideoEmbed(
+  agent: AtpAgent,
+  blob: BlobRef,
+  media?: Pick<MediaContent, 'alt' | 'captions'>
+): Promise<{ embed: AppBskyEmbedVideo.Main; warning?: string }> {
+  const embed: AppBskyEmbedVideo.Main = {
+    $type: 'app.bsky.embed.video',
+    video: blob,
+    // Bluesky rejects the whole post over 1000 characters
+    ...(media?.alt ? { alt: media.alt.slice(0, 1000) } : {}),
+  };
+
+  if (!media?.captions) {
+    return { embed };
+  }
+
+  try {
+    const vtt = toVttCaptions(
+      Buffer.from(await readOrFetch(media.captions.path))
+    );
+    const { data } = await agent.uploadBlob(Buffer.from(vtt, 'utf8'), {
+      encoding: 'text/vtt',
+    });
+
+    return {
+      embed: {
+        ...embed,
+        captions: [{ lang: media.captions.language, file: data.blob }],
+      },
+    };
+  } catch (err: any) {
+    console.error('Error adding captions to Bluesky video:', err?.message);
+    return {
+      embed,
+      warning: `Your video was published to Bluesky without captions: ${
+        err?.message || 'the captions could not be uploaded'
+      }`,
+    };
+  }
+}
+
 // Blocking upload+wait, used by the paths that still resolve everything inside
 // one activity (comments, and post() for pre-v1.0.6 workflows).
 async function uploadVideo(
   agent: AtpAgent,
-  videoPath: string
+  media: MediaContent
 ): Promise<AppBskyEmbedVideo.Main> {
-  const jobStatus = await startVideoUpload(agent, videoPath);
+  const jobStatus = await startVideoUpload(agent, media.path);
   let blob: BlobRef | undefined = jobStatus.blob;
 
   let attempts = 0;
@@ -220,10 +267,7 @@ async function uploadVideo(
 
   console.log('posting video...');
 
-  return {
-    $type: 'app.bsky.embed.video',
-    video: blob,
-  } satisfies AppBskyEmbedVideo.Main;
+  return (await buildVideoEmbed(agent, blob, media)).embed;
 }
 
 // Travels through the workflow history between postPending, checkPostStatus
@@ -232,7 +276,7 @@ async function uploadVideo(
 type BlueskyPendingData = {
   jobId: string; // empty for image-only posts (no asynchronous processing)
   message: string;
-  media: { path: string; alt?: string }[];
+  media: { path: string; alt?: string; captions?: MediaCaptions }[];
   // Arm -> confirm -> publish handshake (same as the Facebook story flow):
   // finalizePost arms without mutating, checkPostStatus witnesses, and only a
   // witnessed attempt runs the create - so a create that dies with an unknown
@@ -778,7 +822,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
     // Upload videos (only one video per post is supported by Bluesky)
     let videoEmbed: AppBskyEmbedVideo.Main | null = null;
     if (videoMedia.length > 0) {
-      videoEmbed = await uploadVideo(agent, videoMedia[0].path);
+      videoEmbed = await uploadVideo(agent, videoMedia[0]);
     }
 
     // Determine embed based on media types
@@ -836,6 +880,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
           media: (firstPost.media || []).map((m) => ({
             path: m.path,
             alt: m.alt || '',
+            ...(m.captions ? { captions: m.captions } : {}),
           })),
         } as BlueskyPendingData,
       },
@@ -925,6 +970,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
     // only unknown-outcome window left is agent.post below.
     let agent: BskyAgent;
     let embed: any = {};
+    let warning: string | undefined;
     let rt: RichText;
     try {
       agent = await this.getAgent(integration);
@@ -956,10 +1002,13 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
           };
         }
 
-        embed = {
-          $type: 'app.bsky.embed.video',
-          video: status.blob,
-        } satisfies AppBskyEmbedVideo.Main;
+        const built = await buildVideoEmbed(
+          agent,
+          status.blob,
+          pendingData.media.find((p) => hasExtension(p.path, 'mp4'))
+        );
+        embed = built.embed;
+        warning = built.warning;
       } else {
         const built = await this.uploadMediaForPost(agent, {
           media: pendingData.media,
@@ -1046,6 +1095,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
       releaseURL: `https://bsky.app/profile/${integration.internalId}/post/${uri
         .split('/')
         .pop()}`,
+      ...(warning ? { warning } : {}),
     };
   }
 

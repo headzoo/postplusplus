@@ -4,7 +4,10 @@ import {
   IsString,
   IsUrl,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { CaptionsDto } from '@gitroom/nestjs-libraries/dtos/media/media.dto';
 
 export class SaveMediaInformationDto {
   @IsString()
@@ -20,4 +23,10 @@ export class SaveMediaInformationDto {
   @IsNumber()
   @ValidateIf((o) => !!o.thumbnailTimestamp)
   thumbnailTimestamp: number;
+
+  // Left out keeps the saved captions, null removes them
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CaptionsDto)
+  captions?: CaptionsDto | null;
 }

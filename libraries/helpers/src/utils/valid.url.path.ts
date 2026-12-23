@@ -23,6 +23,18 @@ export class ValidUrlExtension implements ValidatorConstraintInterface {
   }
 }
 
+@ValidatorConstraint({ name: 'checkValidCaptionsExtension', async: false })
+export class ValidCaptionsExtension implements ValidatorConstraintInterface {
+  validate(text: string, args: ValidationArguments) {
+    return !!text?.split?.('?')?.[0].endsWith('.vtt');
+  }
+
+  defaultMessage(args: ValidationArguments) {
+    // here you can provide default error message if validation failed
+    return 'Captions must be a .vtt file. Make sure you first use the captions upload API route.';
+  }
+}
+
 @ValidatorConstraint({ name: 'checkValidPath', async: false })
 export class ValidUrlPath implements ValidatorConstraintInterface {
   validate(text: string, args: ValidationArguments) {

@@ -169,6 +169,7 @@ const pipeline: PipelineSummary = {
   timezone: 'America/New_York',
   color: '#612BD3',
   active: true,
+  loopQueue: false,
   scheduleRevision: 1,
   channels: [
     {

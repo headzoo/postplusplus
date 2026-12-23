@@ -32,6 +32,12 @@ jest.mock(
     ConversionService: class ConversionService {},
   })
 );
+jest.mock(
+  '@gitroom/nestjs-libraries/database/prisma/pipelines/pipeline.service',
+  () => ({
+    PipelineService: class PipelineService {},
+  })
+);
 jest.mock('@sentry/nestjs', () => ({
   metrics: { count: jest.fn() },
 }));
@@ -53,7 +59,8 @@ describe('PublicIntegrationsController conversions', () => {
     {} as any,
     {} as any,
     {} as any,
-    conversionService as any
+    conversionService as any,
+    {} as any
   );
   const org = { id: 'org-a' } as any;
 
@@ -111,4 +118,88 @@ describe('PublicIntegrationsController conversions', () => {
     ).resolves.toEqual({ created: true, conversion: { id: 'evt-2' } });
     expect(Sentry.metrics.count).toHaveBeenCalledWith('public_api-request', 1);
   });
+});
+
+describe('PublicIntegrationsController pipelines', () => {
+  const org = { id: 'org-a' } as any;
+  const pipelineService = {
+    getPipelines: jest.fn(),
+    enqueue: jest.fn(),
+  };
+  const controller = new PublicIntegrationsController(
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    pipelineService as any
+  );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("lists only the API key organization's pipelines, without internals", async () => {
+    pipelineService.getPipelines.mockResolvedValue([
+      {
+        id: 'pipeline',
+        name: 'Promotional',
+        active: true,
+        timezone: 'America/New_York',
+        channels: [
+          {
+            id: 'x-1',
+            name: 'Splat Labs',
+            identifier: 'x',
+            display: 'SplatLabsGames',
+            additionalSettings: '[]',
+          },
+        ],
+        contextDocuments: [{ id: 'doc' }],
+        queueCount: 2,
+      },
+    ]);
+
+    await expect(controller.getPipelines(org)).resolves.toEqual([
+      {
+        id: 'pipeline',
+        name: 'Promotional',
+        active: true,
+        timezone: 'America/New_York',
+        channels: [
+          {
+            id: 'x-1',
+            name: 'Splat Labs',
+            identifier: 'x',
+            profile: 'SplatLabsGames',
+          },
+        ],
+        queueCount: 2,
+      },
+    ]);
+    expect(pipelineService.getPipelines).toHaveBeenCalledWith('org-a');
+  });
+
+  it('enqueues for the API key organization, whatever the body says', async () => {
+    pipelineService.enqueue.mockResolvedValue({ id: 'item', group: 'group' });
+    const body = { pipelineId: 'pipeline', organizationId: 'org-b', post: {} };
+
+    await expect(controller.enqueuePipelinePost(org, body)).resolves.toEqual({
+      id: 'item',
+      group: 'group',
+    });
+    expect(pipelineService.enqueue).toHaveBeenCalledWith('org-a', body);
+  });
+
+  it.each([undefined, {}, { pipelineId: { not: '' } }])(
+    'requires a pipeline id (%p)',
+    (body) => {
+      expect(() => controller.enqueuePipelinePost(org, body)).toThrow(
+        HttpException
+      );
+      expect(pipelineService.enqueue).not.toHaveBeenCalled();
+    }
+  );
 });

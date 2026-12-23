@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import { useDrag, useDrop } from 'react-dnd';
 import { useClickOutside } from '@mantine/hooks';
 import { Button } from '@gitroom/react/form/button';
+import { Slider } from '@gitroom/react/form/slider';
 import { DNDProvider } from '@gitroom/frontend/components/launches/helpers/dnd.provider';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import {
@@ -41,6 +42,7 @@ import {
   sortPipelineItemsByStatusDateDescending,
 } from './pipeline.utils';
 import { useReorderPipelineQueue } from './use.pipeline.queue.order';
+import { usePipelineLoop } from './use.pipeline.loop';
 import { PipelineCopyToModal } from './pipeline.copy.to.modal';
 
 const queueDragType = 'pipeline-queue-item';
@@ -545,6 +547,7 @@ export const PipelineQueue: FC<{
   const t = useT();
   const fetch = useFetch();
   const reorderQueue = useReorderPipelineQueue();
+  const setPipelineLoop = usePipelineLoop();
   const modal = useModals();
   const decision = useDecisionModal();
   const toaster = useToaster();
@@ -862,6 +865,35 @@ export const PipelineQueue: FC<{
     },
     [decision, fetch, refresh, toaster]
   );
+  const toggleLoop = useCallback(
+    async (value: 'on' | 'off') => {
+      if (value === 'on') {
+        const approved = await decision.open({
+          title: t('pipeline_loop_confirm_title', 'Loop this queue?'),
+          description: t(
+            'pipeline_loop_confirm_description',
+            'When the queue is empty, posts published from now on go back into it in the same order and publish again, until you turn this off. Posts from RSS feeds and posts with their own repeat are not looped. A short queue repeats often, and some platforms reject or limit duplicate posts.'
+          ),
+          approveLabel: t('pipeline_loop_confirm', 'Loop queue'),
+          cancelLabel: t('cancel', 'Cancel'),
+        });
+        if (!approved) return;
+      }
+      setPending(true);
+      try {
+        await setPipelineLoop(pipeline.id, value === 'on');
+        await refresh();
+      } catch (error: any) {
+        toaster.show(
+          error?.message || 'Unable to update queue looping.',
+          'warning'
+        );
+      } finally {
+        setPending(false);
+      }
+    },
+    [decision, pipeline.id, refresh, setPipelineLoop, t, toaster]
+  );
   const copyTo = useCallback(
     (item: PipelineQueueItem) => {
       modal.openModal({
@@ -1000,18 +1032,45 @@ export const PipelineQueue: FC<{
         <PipelineItemsBox
           title="Queue"
           empty={!queue.length}
-          emptyText="No queued items."
+          emptyText={
+            pipeline.loopQueue
+              ? t(
+                  'pipeline_loop_empty',
+                  'No queued items. Looped posts come back here after they publish.'
+                )
+              : 'No queued items.'
+          }
           action={
-            <Button
-              secondary
-              disabled={pending || queue.length < 2}
-              onClick={shuffle}
-              aria-label="Shuffle queued posts"
-              data-tooltip-id="tooltip"
-              data-tooltip-content="Randomize the order of queued posts"
-            >
-              Shuffle
-            </Button>
+            <div className="flex items-center gap-[12px] flex-wrap">
+              <div
+                className="flex items-center gap-[8px]"
+                data-tooltip-id="tooltip"
+                data-tooltip-content={t(
+                  'pipeline_loop_tooltip',
+                  'Refill the queue with its published posts when it runs out'
+                )}
+              >
+                <span className="text-[12px] opacity-70">
+                  {t('pipeline_loop', 'Loop queue')}
+                </span>
+                <Slider
+                  value={pipeline.loopQueue ? 'on' : 'off'}
+                  onChange={toggleLoop}
+                  disabled={pending}
+                  fill={true}
+                />
+              </div>
+              <Button
+                secondary
+                disabled={pending || queue.length < 2}
+                onClick={shuffle}
+                aria-label="Shuffle queued posts"
+                data-tooltip-id="tooltip"
+                data-tooltip-content="Randomize the order of queued posts"
+              >
+                Shuffle
+              </Button>
+            </div>
           }
         >
           {renderItems(queue)}

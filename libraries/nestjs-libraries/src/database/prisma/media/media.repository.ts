@@ -1,5 +1,6 @@
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { SaveMediaInformationDto } from '@gitroom/nestjs-libraries/dtos/media/save.media.information.dto';
 
 @Injectable()
@@ -35,6 +36,7 @@ export class MediaRepository {
         path: true,
         thumbnail: true,
         alt: true,
+        captions: true,
       },
     });
   }
@@ -95,6 +97,13 @@ export class MediaRepository {
       },
       data: {
         alt: data.alt,
+        ...(data.captions !== undefined
+          ? {
+              captions: data.captions
+                ? { path: data.captions.path, language: data.captions.language }
+                : Prisma.DbNull,
+            }
+          : {}),
         thumbnail: data.thumbnail,
         thumbnailTimestamp: data.thumbnailTimestamp,
       },
@@ -103,6 +112,7 @@ export class MediaRepository {
         name: true,
         originalName: true,
         alt: true,
+        captions: true,
         thumbnail: true,
         path: true,
         thumbnailTimestamp: true,
@@ -149,6 +159,7 @@ export class MediaRepository {
         path: true,
         thumbnail: true,
         alt: true,
+        captions: true,
         thumbnailTimestamp: true,
       },
       skip: pageNum * 18,

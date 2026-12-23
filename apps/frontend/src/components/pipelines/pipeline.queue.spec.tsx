@@ -109,6 +109,32 @@ jest.mock('./use.pipeline.queue.order', () => ({
   useReorderPipelineQueue: () => jest.fn(),
 }));
 
+const mockSetPipelineLoop = jest.fn();
+
+jest.mock('./use.pipeline.loop', () => ({
+  usePipelineLoop: () => mockSetPipelineLoop,
+}));
+
+jest.mock('@gitroom/react/form/slider', () => ({
+  Slider: ({
+    value,
+    disabled,
+    onChange,
+  }: {
+    value: 'on' | 'off';
+    disabled?: boolean;
+    onChange: (value: 'on' | 'off') => void;
+  }) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={value === 'on'}
+      disabled={disabled}
+      onClick={() => onChange(value === 'on' ? 'off' : 'on')}
+    />
+  ),
+}));
+
 jest.mock('./pipeline.copy.to.modal', () => ({
   PipelineCopyToModal: () => null,
 }));
@@ -150,6 +176,7 @@ const pipeline: PipelineDetail = {
   timezone: 'UTC',
   color: '#eb3825',
   active: true,
+  loopQueue: false,
   scheduleRevision: 1,
   channels: [integration],
   queueCount: 1,
@@ -166,6 +193,54 @@ const pipeline: PipelineDetail = {
   ],
   projections: [],
 };
+
+describe('PipelineQueue looping', () => {
+  beforeEach(() => {
+    mockDecisionOpen.mockReset();
+    mockSetPipelineLoop.mockReset();
+  });
+
+  const renderQueue = (loopQueue: boolean, queueItems = pipeline.queueItems) =>
+    render(
+      <PipelineQueue
+        pipeline={{ ...pipeline, loopQueue, queueItems }}
+        pipelines={[pipeline]}
+        mutate={jest.fn()}
+      />
+    );
+
+  it('turns looping on only after it is confirmed', async () => {
+    mockDecisionOpen.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    renderQueue(false);
+
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(mockDecisionOpen).toHaveBeenCalledTimes(1));
+    expect(mockSetPipelineLoop).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() =>
+      expect(mockSetPipelineLoop).toHaveBeenCalledWith('pipeline', true)
+    );
+  });
+
+  it('turns looping off without asking', async () => {
+    renderQueue(true);
+
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() =>
+      expect(mockSetPipelineLoop).toHaveBeenCalledWith('pipeline', false)
+    );
+    expect(mockDecisionOpen).not.toHaveBeenCalled();
+  });
+
+  it('explains an empty queue while looping', () => {
+    renderQueue(true, []);
+
+    expect(
+      screen.getByText(/Looped posts come back here after they publish/)
+    ).toBeTruthy();
+  });
+});
 
 describe('PipelineQueue status panels', () => {
   it('separates queue, publishing, failed, and published items', () => {

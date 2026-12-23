@@ -524,9 +524,25 @@ export class PostActivity {
       integration.providerIdentifier
     );
 
-    return this.withPostHttpLog(integration, undefined, () =>
+    const result = await this.withPostHttpLog(integration, undefined, () =>
       getIntegration.finalizePost(integration.token, pendingData, integration)
     );
+
+    if (result.status === 'completed' && result.warning) {
+      // The post is already published: a failure here must never fail the
+      // activity, or it would be retried.
+      try {
+        await this._notificationService.inAppNotification(
+          integration.organizationId,
+          `Your post on ${getIntegration.name} was published with a problem`,
+          `${integration.name}: ${result.warning} ${result.releaseURL}`
+        );
+      } catch (err) {
+        console.error('Could not send the publish warning:', err);
+      }
+    }
+
+    return result;
   }
 
   @ActivityMethod()
