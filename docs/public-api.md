@@ -58,7 +58,7 @@ Every request sends the API key in the `Authorization` header.
    ```
 
 3. Find the Pipeline and its channels with `GET /pipelines`.
-4. Add the post with `POST /pipelines/enqueue`. It needs one entry in `posts` for every channel of the Pipeline, or the channel's id in `skippedIntegrations`. There is no date: the Pipeline's schedule picks the slot. The answer is the queue item's `id` and the post `group`.
+4. Add the post with `POST /pipelines/enqueue`. It needs one entry in `posts` for every channel of the Pipeline that is not `disabled`, or that channel's id in `skippedIntegrations` (leave the list out to skip none). There is no date: the Pipeline's schedule picks the slot. The answer is the queue item's `id` and the post `group`.
 
    ```json
    {

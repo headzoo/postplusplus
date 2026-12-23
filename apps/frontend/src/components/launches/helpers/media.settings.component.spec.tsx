@@ -126,7 +126,15 @@ describe('MediaComponentInner captions', () => {
       )
     );
     await screen.findByText('Replace Captions');
-    expect((await saved()).captions).toEqual(captions);
+    expect(await saved()).not.toHaveProperty('captions');
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ captions })
+    );
+  });
+
+  it('leaves the library captions alone when the post has none', async () => {
+    open(video);
+    expect(await saved()).not.toHaveProperty('captions');
   });
 
   it('removes captions with an explicit null', async () => {

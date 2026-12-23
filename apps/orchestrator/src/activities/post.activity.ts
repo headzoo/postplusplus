@@ -244,16 +244,45 @@ export class PostActivity {
       }));
     }
 
-    return this.withPostHttpLog(integration, posts[0]?.id || postId, () =>
-      getIntegration.comment(
-        integration.internalId,
-        postId,
-        lastPostId,
-        integration.token,
-        mappedPosts,
-        integration
-      )
+    const comments = await this.withPostHttpLog(
+      integration,
+      posts[0]?.id || postId,
+      () =>
+        getIntegration.comment(
+          integration.internalId,
+          postId,
+          lastPostId,
+          integration.token,
+          mappedPosts,
+          integration
+        )
     );
+    await this.notifyPublishWarnings(integration, comments);
+
+    return comments;
+  }
+
+  // Everything here is already published: a failure must never fail the
+  // activity, or it would be retried and published again.
+  private async notifyPublishWarnings(
+    integration: Integration,
+    results: { warning?: string; releaseURL: string }[]
+  ) {
+    for (const { warning, releaseURL } of results || []) {
+      if (!warning) {
+        continue;
+      }
+
+      try {
+        await this._notificationService.inAppNotification(
+          integration.organizationId,
+          'Your post was published with a problem',
+          `${integration.name}: ${warning} ${releaseURL}`
+        );
+      } catch (err) {
+        console.error('Could not send the publish warning:', err);
+      }
+    }
   }
 
   @ActivityMethod()
@@ -377,6 +406,8 @@ export class PostActivity {
       /**empty**/
     }
 
+    await this.notifyPublishWarnings(integration, postNow);
+
     return postNow;
   }
 
@@ -454,7 +485,7 @@ export class PostActivity {
       }));
     }
 
-    return this.withPostHttpLog(integration, posts[0]?.id, () =>
+    const edited = await this.withPostHttpLog(integration, posts[0]?.id, () =>
       getIntegration.editPost!(
         integration.internalId,
         integration.token,
@@ -463,6 +494,9 @@ export class PostActivity {
         releaseId
       )
     );
+    await this.notifyPublishWarnings(integration, edited);
+
+    return edited;
   }
 
   @ActivityMethod()
@@ -528,18 +562,8 @@ export class PostActivity {
       getIntegration.finalizePost(integration.token, pendingData, integration)
     );
 
-    if (result.status === 'completed' && result.warning) {
-      // The post is already published: a failure here must never fail the
-      // activity, or it would be retried.
-      try {
-        await this._notificationService.inAppNotification(
-          integration.organizationId,
-          `Your post on ${getIntegration.name} was published with a problem`,
-          `${integration.name}: ${result.warning} ${result.releaseURL}`
-        );
-      } catch (err) {
-        console.error('Could not send the publish warning:', err);
-      }
+    if (result.status === 'completed') {
+      await this.notifyPublishWarnings(integration, [result]);
     }
 
     return result;

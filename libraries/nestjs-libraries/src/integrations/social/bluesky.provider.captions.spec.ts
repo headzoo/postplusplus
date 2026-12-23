@@ -17,11 +17,17 @@ jest.mock('@atproto/api', () => ({
     detectFacets = jest.fn();
   },
 }));
-jest.mock('@gitroom/helpers/utils/read.or.fetch', () => ({
-  readOrFetch: jest.fn(),
-}));
+const get = jest.fn();
+jest.mock(
+  '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher',
+  () => ({
+    ...jest.requireActual(
+      '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher'
+    ),
+    getSsrfSafeAxios: () => ({ get }),
+  })
+);
 
-import { readOrFetch } from '@gitroom/helpers/utils/read.or.fetch';
 import { BlueskyProvider } from './bluesky.provider';
 
 describe('BlueskyProvider video captions', () => {
@@ -53,9 +59,9 @@ describe('BlueskyProvider video captions', () => {
     });
     agent.uploadBlob.mockResolvedValue({ data: { blob: 'captions-blob' } });
     agent.post.mockResolvedValue({ uri: 'at://did:plc:me/post/abc' });
-    (readOrFetch as jest.Mock).mockResolvedValue(
-      Buffer.from('WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n')
-    );
+    get.mockResolvedValue({
+      data: Buffer.from('WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n'),
+    });
   });
 
   afterEach(() => jest.restoreAllMocks());

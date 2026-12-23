@@ -3448,6 +3448,7 @@ describe('Pipeline API boundaries', () => {
       post: {
         findMany: jest.fn().mockResolvedValue(sourcePosts),
         create: jest.fn().mockResolvedValue({ id: 'copied-post' }),
+        updateMany: jest.fn(),
       },
       integration: {
         findMany: jest
@@ -3522,12 +3523,34 @@ describe('Pipeline API boundaries', () => {
         },
       },
     });
-    expect(itemFindMany.mock.calls[0][0].where).toMatchObject({
+    expect(itemFindMany.mock.calls[0][0].where).toEqual({
       pipelineId: 'pipeline',
       loopedAt: null,
       intervalInDays: null,
       deletedAt: null,
       slotExecutions: { some: { scheduledFor: { gte: loopStartedAt } } },
+      posts: {
+        some: { parentPostId: null, deletedAt: null },
+        none: {
+          OR: [
+            { creationMethod: 'AUTOPOST' },
+            { platformDeletedAt: { not: null } },
+          ],
+        },
+      },
+      OR: [
+        { status: { in: ['PUBLISHED', 'FAILED'] } },
+        {
+          status: 'PUBLISHING',
+          posts: {
+            none: {
+              parentPostId: null,
+              deletedAt: null,
+              state: { not: 'PUBLISHED' },
+            },
+          },
+        },
+      ],
     });
     expect(
       tx.pipelineQueueItem.update.mock.calls.map(([call]: any) => call)
@@ -3614,7 +3637,41 @@ describe('Pipeline API boundaries', () => {
 
     expect(
       tx.post.create.mock.calls.map(([{ data }]: any) => data.integrationId)
-    ).toEqual(['channel', 'added-channel']);
+    ).toEqual(['channel', 'removed-channel', 'added-channel']);
+    expect(tx.post.updateMany).toHaveBeenCalledWith({
+      where: {
+        pipelineQueueItemId: 'copy-1',
+        organizationId: 'org',
+        integrationId: {
+          notIn: ['channel', 'added-channel', 'skipped-channel'],
+        },
+      },
+      data: { deletedAt: expect.any(Date) },
+    });
+  });
+
+  it('publishes a manually queued copy once when the loop already holds the post', async () => {
+    const { repository, tx } = createLoopRepository();
+    tx.pipelineQueueItem.findFirst.mockResolvedValueOnce({
+      id: 'item',
+      pipelineId: 'pipeline',
+      status: 'PUBLISHED',
+      loopedAt: new Date('2026-08-12T00:00:00.000Z'),
+      pipeline: {
+        timezone: 'UTC',
+        active: true,
+        loopStartedAt,
+        scheduleSlots: [],
+      },
+    } as any);
+
+    await repository.queueItemAtEnd('org', 'item');
+
+    expect(tx.pipelineQueueItem.update).toHaveBeenCalledTimes(1);
+    expect(tx.pipelineQueueItem.update).toHaveBeenCalledWith({
+      where: { id: 'copy-1' },
+      data: { loopedAt: expect.any(Date) },
+    });
   });
 
   it('keeps the original loop start when looping is turned on twice', async () => {

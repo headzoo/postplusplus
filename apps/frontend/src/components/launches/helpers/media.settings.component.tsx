@@ -373,6 +373,8 @@ export const MediaComponentInner: FC<{
     };
   }, []);
 
+  const captionsChanged = captions !== (props.media?.captions || null);
+
   const save = useCallback(async () => {
     setLoading(true);
     let path = thumbnail || '';
@@ -398,12 +400,14 @@ export const MediaComponentInner: FC<{
           alt: altText,
           thumbnail: path,
           thumbnailTimestamp: thumbnailTimestamp,
-          captions,
+          // Only when changed: a post can hold media without its captions, and
+          // saving something else must not erase them from the library
+          ...(captionsChanged ? { captions } : {}),
         }),
       })
     ).json();
 
-    onSelect(media);
+    onSelect(captionsChanged ? media : { ...media, captions });
     onClose();
   }, [altText, newThumbnail, thumbnail, thumbnailTimestamp, captions]);
 

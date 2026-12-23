@@ -2,6 +2,17 @@ jest.mock('@gitroom/helpers/utils/read.or.fetch', () => ({
   readOrFetch: jest.fn(),
 }));
 
+const get = jest.fn();
+jest.mock(
+  '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher',
+  () => ({
+    ...jest.requireActual(
+      '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher'
+    ),
+    getSsrfSafeAxios: () => ({ get }),
+  })
+);
+
 import sharp from 'sharp';
 import { readOrFetch } from '@gitroom/helpers/utils/read.or.fetch';
 import { XProvider } from './x.provider';
@@ -192,9 +203,9 @@ describe('XProvider captions and alt text', () => {
 
   beforeEach(() => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    (readOrFetch as jest.Mock).mockResolvedValue(
-      Buffer.from('WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n')
-    );
+    get.mockResolvedValue({
+      data: Buffer.from('WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n'),
+    });
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -276,6 +287,35 @@ describe('XProvider captions and alt text', () => {
         status: 'completed',
         postId: 'new-tweet',
         warning: expect.stringContaining('without captions: Subtitles refused'),
+      })
+    );
+  });
+
+  it('passes the warning on for a reply in a thread', async () => {
+    const { client, provider } = setup();
+    client.v2.get.mockResolvedValue({ data: {} });
+    client.v2.post.mockRejectedValue(new Error('Subtitles refused'));
+
+    const [reply] = await provider.comment(
+      'user',
+      'post-1',
+      undefined,
+      'token:secret',
+      [
+        {
+          id: 'reply',
+          message: 'And this',
+          settings: {},
+          media: [{ path: 'https://cdn.example.com/a.mp4', captions }],
+        },
+      ] as any,
+      integration
+    );
+
+    expect(reply).toEqual(
+      expect.objectContaining({
+        postId: 'new-tweet',
+        warning: expect.stringContaining('Subtitles refused'),
       })
     );
   });

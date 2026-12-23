@@ -127,8 +127,7 @@ jest.mock('@gitroom/react/form/slider', () => ({
   }) => (
     <button
       type="button"
-      role="switch"
-      aria-checked={value === 'on'}
+      data-testid="loop-slider"
       disabled={disabled}
       onClick={() => onChange(value === 'on' ? 'off' : 'on')}
     />
@@ -213,11 +212,11 @@ describe('PipelineQueue looping', () => {
     mockDecisionOpen.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     renderQueue(false);
 
-    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByTestId('loop-slider'));
     await waitFor(() => expect(mockDecisionOpen).toHaveBeenCalledTimes(1));
     expect(mockSetPipelineLoop).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByTestId('loop-slider'));
     await waitFor(() =>
       expect(mockSetPipelineLoop).toHaveBeenCalledWith('pipeline', true)
     );
@@ -226,7 +225,7 @@ describe('PipelineQueue looping', () => {
   it('turns looping off without asking', async () => {
     renderQueue(true);
 
-    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByTestId('loop-slider'));
     await waitFor(() =>
       expect(mockSetPipelineLoop).toHaveBeenCalledWith('pipeline', false)
     );

@@ -196,6 +196,7 @@ export class PublicIntegrationsController {
         name: channel.name,
         identifier: channel.identifier,
         profile: channel.display,
+        disabled: channel.disabled,
       })),
       queueCount: p.queueCount,
       nextSlot: p.nextSlot,
@@ -211,6 +212,15 @@ export class PublicIntegrationsController {
     Sentry.metrics.count('public_api-request', 1);
     if (!rawBody?.pipelineId || typeof rawBody.pipelineId !== 'string') {
       throw new HttpException({ msg: 'pipelineId is required' }, 400);
+    }
+    if (
+      !Array.isArray(rawBody.post?.posts) ||
+      rawBody.post.posts.some((p: any) => !p?.integration?.id)
+    ) {
+      throw new HttpException(
+        { msg: 'All posts must have an integration id' },
+        400
+      );
     }
 
     // Match /posts: validate in the service layer after mapTypeToPost adds

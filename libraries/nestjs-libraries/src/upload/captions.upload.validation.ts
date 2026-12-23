@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { parseSync, stringifySync } from 'subtitle';
 import { decodeUtf8Fatal } from '@gitroom/nestjs-libraries/upload/context-document.upload.validation';
+import { getSsrfSafeAxios } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 
 // The smallest caption limit of the networks we send captions to (Bluesky).
 // Enforced at upload, so a file that is too big never waits until publishing
@@ -23,13 +24,40 @@ function onlyVttCues(content: string): string {
     .join('\n\n');
 }
 
+// Bold, italic and underline are the only tags both formats share.
+function stripOtherTags(text: string): string {
+  return text.replace(/<(?!\/?[biu]>)\/?(?:[a-z][^>]*|[\d:.]+)>/gi, '');
+}
+
+// The parser drops the rest of a cue when one of its lines starts with "NOTE",
+// even "NOTEBOOK": hide those lines from it behind a private-use character.
+const NOTE_GUARD = '\uE000';
+
 function parseCaptions(content: string) {
   const text = content.replace(/\r\n?/g, '\n').trim();
+  const isVtt = /^WEBVTT/.test(text);
 
   try {
-    return parseSync(/^WEBVTT/.test(text) ? onlyVttCues(text) : text).filter(
-      (node) => node.type === 'cue' && node.data.text.trim()
-    );
+    return parseSync(
+      (isVtt ? onlyVttCues(text) : text).replace(/^NOTE/gm, `${NOTE_GUARD}NOTE`)
+    )
+      .flatMap((node) => (node.type === 'cue' ? [node] : []))
+      .map((node) => {
+        const cue = node.data.text.split(NOTE_GUARD).join('');
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            // & and < are markup in WebVTT but plain text in SRT
+            text: isVtt
+              ? cue
+              : stripOtherTags(cue)
+                  .replace(/&(?!#?\w+;)/g, '&amp;')
+                  .replace(/<(?!\/?[biu]>)/g, '&lt;'),
+          },
+        };
+      })
+      .filter((node) => node.data.text.trim());
   } catch {
     throw new BadRequestException(
       'The captions could not be read. Upload a valid .srt or .vtt file.'
@@ -56,21 +84,35 @@ export function toVttCaptions(buffer: Buffer): string {
 }
 
 export function toSrtCaptions(buffer: Buffer): string {
-  // SRT only knows bold, italic and underline tags.
   return stringifySync(
-    parseCaptions(toVttCaptions(buffer)).map((node) =>
-      node.type === 'cue'
-        ? {
-            ...node,
-            data: {
-              ...node.data,
-              text: node.data.text.replace(/<(?!\/?[biu]>)[^>]*>/g, ''),
-            },
-          }
-        : node
-    ),
+    parseCaptions(toVttCaptions(buffer)).map((node) => ({
+      ...node,
+      data: {
+        ...node.data,
+        text: stripOtherTags(node.data.text)
+          .replace(/&nbsp;/g, ' ')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&amp;/g, '&'),
+      },
+    })),
     { format: 'SRT' }
   );
+}
+
+// Used while publishing, so it must neither hang nor say why a host could not
+// be reached: the path comes from the client and the error reaches the user.
+export async function fetchCaptions(path: string): Promise<Buffer> {
+  try {
+    const { data } = await getSsrfSafeAxios().get(path, {
+      responseType: 'arraybuffer',
+      maxContentLength: CAPTIONS_UPLOAD_MAX_BYTES,
+      signal: AbortSignal.timeout(15000),
+    });
+    return Buffer.from(data);
+  } catch {
+    throw new Error('The captions file could not be downloaded.');
+  }
 }
 
 export function validateCaptionsUpload(

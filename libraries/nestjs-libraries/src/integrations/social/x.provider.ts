@@ -71,15 +71,18 @@ import {
   isXLongPostSubscription,
   xMaxLength,
 } from '@gitroom/helpers/utils/count.length';
-import { toSrtCaptions } from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
+import {
+  fetchCaptions,
+  toSrtCaptions,
+} from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
 import * as Sentry from '@sentry/nestjs';
 
 dayjs.extend(utc);
 
-// Travels through the workflow history between postPending, checkPostStatus
-// and finalizePost - keep it small JSON (media ids and the tweet content).
 type XPendingCaptions = MediaCaptions & { mediaId: string };
 
+// Travels through the workflow history between postPending, checkPostStatus
+// and finalizePost - keep it small JSON (media ids and the tweet content).
 type XPendingData = {
   message: string;
   settings: {
@@ -3393,7 +3396,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     let warning: string | undefined;
     for (const { mediaId, path, language } of captions) {
       try {
-        const srt = toSrtCaptions(Buffer.from(await readOrFetch(path)));
+        const srt = toSrtCaptions(await fetchCaptions(path));
         const subtitlesId = await this.uploadWithRateLimitRetry(() =>
           client.v2.uploadMedia(Buffer.from(srt, 'utf8'), {
             media_type: 'text/srt' as any,
@@ -3442,9 +3445,9 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       await this.waitForMediaProcessing(client, mediaId);
     }
 
-    await this.attachCaptions(client, captions);
+    const warning = await this.attachCaptions(client, captions);
 
-    return media;
+    return { media, warning };
   }
 
   async postPending(
@@ -4133,6 +4136,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
             id: response.id,
             releaseURL: result.releaseURL,
             status: 'posted',
+            ...(result.warning ? { warning: result.warning } : {}),
           },
         ];
       }
@@ -4161,9 +4165,9 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     const [commentPost] = postDetails;
 
     // upload media for the comment
-    const uploadAll = await this.uploadMedia(client, [commentPost]);
+    const { media, warning } = await this.uploadMedia(client, [commentPost]);
 
-    const media_ids = (uploadAll[commentPost.id] || []).filter((f) => f);
+    const media_ids = (media[commentPost.id] || []).filter((f) => f);
 
     const replyToId = lastCommentId || postId;
 
@@ -4204,6 +4208,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         id: commentPost.id,
         releaseURL: `https://twitter.com/${integration.profile}/status/${data.id}`,
         status: 'posted',
+        ...(warning ? { warning } : {}),
       },
     ];
   }
@@ -4246,7 +4251,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     }
 
     const client = await this.getClient(accessToken);
-    const media = await this.uploadMedia(client, [firstPost]);
+    const { media, warning } = await this.uploadMedia(client, [firstPost]);
     const mediaIds = (media[firstPost.id] || []).filter((f) => f);
     const [accessTokenSplit, accessSecretSplit] = accessToken.split(':');
     const settings = firstPost?.settings || {};
@@ -4305,6 +4310,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         id: firstPost.id,
         releaseURL: `https://twitter.com/${integration.profile}/status/${data.id}`,
         status: 'posted',
+        ...(warning ? { warning } : {}),
       },
     ];
   }

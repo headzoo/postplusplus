@@ -1308,6 +1308,7 @@ export class PipelineRepository {
             select: {
               timezone: true,
               active: true,
+              loopStartedAt: true,
               scheduleSlots: {
                 orderBy: [{ dayOfWeek: 'asc' }, { minuteOfDay: 'asc' }],
               },
@@ -1328,8 +1329,14 @@ export class PipelineRepository {
           item.pipeline
         );
         if (queued) {
+          // A post this loop already copied forward goes out one extra time,
+          // instead of joining the loop twice.
+          const alreadyLooping =
+            !!item.loopedAt &&
+            !!item.pipeline.loopStartedAt &&
+            item.loopedAt >= item.pipeline.loopStartedAt;
           await tx.pipelineQueueItem.update({
-            where: { id: item.id },
+            where: { id: alreadyLooping ? queued.id : item.id },
             data: { loopedAt: new Date() },
           });
         }
@@ -1620,22 +1627,28 @@ export class PipelineRepository {
     const integrationIds: string[] = pipeline.integrations.map(
       (entry: any) => entry.integrationId
     );
-    const looped = await this.cloneQueueItemPostsToPipeline(
-      tx,
-      pipeline.organizationId,
-      item.id,
-      pipelineId,
-      pipeline,
-      undefined,
-      integrationIds
-    );
-    // Channels can be added to the Pipeline after the item was published.
+    // Channels can change after the item was published, so the copy gains the
+    // Pipeline's added channels and loses the removed ones.
     const missingIntegrationIds = integrationIds.filter(
       (id) =>
         ![...item.posts, ...item.skippedIntegrations].some(
           (entry: any) => entry.integrationId === id
         )
     );
+    const hasChannels =
+      !!missingIntegrationIds.length ||
+      item.posts.some((post: any) =>
+        integrationIds.includes(post.integrationId)
+      );
+    const looped = hasChannels
+      ? await this.cloneQueueItemPostsToPipeline(
+          tx,
+          pipeline.organizationId,
+          item.id,
+          pipelineId,
+          pipeline
+        )
+      : null;
     if (looped && missingIntegrationIds.length) {
       await this.backportAddedIntegrations(
         tx,
@@ -1644,6 +1657,21 @@ export class PipelineRepository {
         missingIntegrationIds,
         looped.id
       );
+    }
+    if (
+      looped &&
+      item.posts.some(
+        (post: any) => !integrationIds.includes(post.integrationId)
+      )
+    ) {
+      await tx.post.updateMany({
+        where: {
+          pipelineQueueItemId: looped.id,
+          organizationId: pipeline.organizationId,
+          integrationId: { notIn: integrationIds },
+        },
+        data: { deletedAt: new Date() },
+      });
     }
     await tx.pipelineQueueItem.update({
       where: { id: item.id },
@@ -1853,8 +1881,7 @@ export class PipelineRepository {
       active: boolean;
       scheduleSlots: { dayOfWeek: number; minuteOfDay: number }[];
     },
-    repeat?: { intervalInDays: number; repeatAt: Date },
-    keptIntegrationIds?: string[]
+    repeat?: { intervalInDays: number; repeatAt: Date }
   ) {
     const sourcePosts = await tx.post.findMany({
       where: {
@@ -1869,11 +1896,7 @@ export class PipelineRepository {
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    const roots = sourcePosts.filter(
-      (post: any) =>
-        !post.parentPostId &&
-        (!keptIntegrationIds || keptIntegrationIds.includes(post.integrationId))
-    );
+    const roots = sourcePosts.filter((post: any) => !post.parentPostId);
     if (!roots.length) {
       return null;
     }

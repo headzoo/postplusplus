@@ -75,9 +75,10 @@ Turn on **Loop queue** in the **Queue** header to keep a Pipeline posting after 
 - New posts join the end of the current queue and are part of later passes.
 - To take a post out of the loop, **Remove** or **Delete** it while it is queued. Edits to a queued post carry into later passes.
 - The queue does not refill while the Pipeline is paused, or while one of its channels is disabled or needs reconnecting.
+- **Schedule** on a published post that is already in the loop publishes it one extra time.
 - Turning it off stops refills. Posts already queued still publish once.
 
-A short queue on a busy schedule repeats often, and some platforms reject or limit duplicate posts. To remove a channel from a looping Pipeline, turn **Loop queue** off and clear the queue first.
+A short queue on a busy schedule repeats often, and some platforms reject or limit duplicate posts. To remove a channel from a looping Pipeline, turn **Loop queue** off and let the queue finish, or clear it, first. Turning it back on starts a new loop, so only posts that go out after that are included.
 
 To repeat **one** post on a fixed interval instead, use **Repeat Post Every...** in the composer. Those posts appear under **Recurring** and take the first open slot once their interval has passed.
 

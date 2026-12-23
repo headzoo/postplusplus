@@ -399,6 +399,7 @@ export type PostResponse = {
   releaseURL: string; // The URL of the post on the platform
   status: string; // Status of the operation or initial post status, 'pending' means the workflow must poll checkPostStatus
   pendingData?: any; // Opaque provider state used by checkPostStatus / finalizePost, never inspected by generic code
+  warning?: string; // Published, but not entirely as asked: shown to the user
 };
 
 // Returned by checkPostStatus / finalizePost:

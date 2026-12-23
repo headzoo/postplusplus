@@ -3,6 +3,7 @@ import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import {
   CAPTIONS_MAX_BYTES,
+  fetchCaptions,
   toSrtCaptions,
   toVttCaptions,
   validateCaptionsUpload,
@@ -60,6 +61,36 @@ describe('captions upload validation', () => {
       )
     ).toThrow('byte limit');
     expect(() => validateCaptionsUpload(undefined)).toThrow('is required');
+  });
+});
+
+describe('captions text', () => {
+  const cue = (text: string) =>
+    Buffer.from(`1\n00:00:00,000 --> 00:00:01,000\n${text}\n`);
+
+  it('keeps lines that start with NOTE', () => {
+    expect(toVttCaptions(cue('He said\nNOTEBOOKS are cheap'))).toContain(
+      'He said\nNOTEBOOKS are cheap'
+    );
+  });
+
+  it('escapes plain SRT text for WebVTT and gives it back for SRT', () => {
+    const text = 'Q&A: 1 < 2, I <3 <i>you</i>';
+    expect(toVttCaptions(cue(`<font color="red">${text}</font>`))).toContain(
+      'Q&amp;A: 1 &lt; 2, I &lt;3 <i>you</i>'
+    );
+    expect(toSrtCaptions(cue(text))).toContain(text);
+  });
+});
+
+describe('fetchCaptions', () => {
+  it('refuses internal addresses without saying why', async () => {
+    await expect(fetchCaptions('http://127.0.0.1:1/a.vtt')).rejects.toThrow(
+      'The captions file could not be downloaded.'
+    );
+    await expect(fetchCaptions('/etc/hostname.vtt')).rejects.toThrow(
+      'The captions file could not be downloaded.'
+    );
   });
 });
 

@@ -58,7 +58,7 @@ describe('XProvider published post edits', () => {
     const provider = new XProvider();
     jest.spyOn(provider as any, 'getClient').mockResolvedValue({});
     jest.spyOn(provider as any, 'uploadMedia').mockResolvedValue({
-      'post-1': ['media-1'],
+      media: { 'post-1': ['media-1'] },
     });
     jest.spyOn(provider as any, 'signOAuth1').mockReturnValue('oauth');
     const fetch = jest.spyOn(provider as any, 'fetch').mockResolvedValue({

@@ -154,6 +154,7 @@ describe('PublicIntegrationsController pipelines', () => {
             name: 'Splat Labs',
             identifier: 'x',
             display: 'SplatLabsGames',
+            disabled: false,
             additionalSettings: '[]',
           },
         ],
@@ -174,6 +175,7 @@ describe('PublicIntegrationsController pipelines', () => {
             name: 'Splat Labs',
             identifier: 'x',
             profile: 'SplatLabsGames',
+            disabled: false,
           },
         ],
         queueCount: 2,
@@ -184,7 +186,11 @@ describe('PublicIntegrationsController pipelines', () => {
 
   it('enqueues for the API key organization, whatever the body says', async () => {
     pipelineService.enqueue.mockResolvedValue({ id: 'item', group: 'group' });
-    const body = { pipelineId: 'pipeline', organizationId: 'org-b', post: {} };
+    const body = {
+      pipelineId: 'pipeline',
+      organizationId: 'org-b',
+      post: { posts: [{ integration: { id: 'x-1' } }] },
+    };
 
     await expect(controller.enqueuePipelinePost(org, body)).resolves.toEqual({
       id: 'item',
@@ -193,13 +199,16 @@ describe('PublicIntegrationsController pipelines', () => {
     expect(pipelineService.enqueue).toHaveBeenCalledWith('org-a', body);
   });
 
-  it.each([undefined, {}, { pipelineId: { not: '' } }])(
-    'requires a pipeline id (%p)',
-    (body) => {
-      expect(() => controller.enqueuePipelinePost(org, body)).toThrow(
-        HttpException
-      );
-      expect(pipelineService.enqueue).not.toHaveBeenCalled();
-    }
-  );
+  it.each([
+    undefined,
+    {},
+    { pipelineId: { not: '' } },
+    { pipelineId: 'pipeline' },
+    { pipelineId: 'pipeline', post: { posts: [{ value: [] }] } },
+  ])('requires a pipeline id and an integration per post (%p)', (body) => {
+    expect(() => controller.enqueuePipelinePost(org, body)).toThrow(
+      HttpException
+    );
+    expect(pipelineService.enqueue).not.toHaveBeenCalled();
+  });
 });

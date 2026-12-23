@@ -96,12 +96,7 @@ export const MediaLayoutComponent = () => {
             onlyValues={[
               {
                 content: '',
-                image: [
-                  {
-                    id: media.id,
-                    path: media.path,
-                  },
-                ],
+                image: [media],
               },
             ]}
             reopenModal={() => createPostFromMedia(media)}

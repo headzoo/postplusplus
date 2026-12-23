@@ -54,8 +54,10 @@ import { timer } from '@gitroom/helpers/utils/timer';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
-import { readOrFetch } from '@gitroom/helpers/utils/read.or.fetch';
-import { toVttCaptions } from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
+import {
+  fetchCaptions,
+  toVttCaptions,
+} from '@gitroom/nestjs-libraries/upload/captions.upload.validation';
 
 dayjs.extend(utc);
 
@@ -202,9 +204,7 @@ async function buildVideoEmbed(
   }
 
   try {
-    const vtt = toVttCaptions(
-      Buffer.from(await readOrFetch(media.captions.path))
-    );
+    const vtt = toVttCaptions(await fetchCaptions(media.captions.path));
     const { data } = await agent.uploadBlob(Buffer.from(vtt, 'utf8'), {
       encoding: 'text/vtt',
     });
@@ -231,7 +231,7 @@ async function buildVideoEmbed(
 async function uploadVideo(
   agent: AtpAgent,
   media: MediaContent
-): Promise<AppBskyEmbedVideo.Main> {
+): Promise<{ embed: AppBskyEmbedVideo.Main; warning?: string }> {
   const jobStatus = await startVideoUpload(agent, media.path);
   let blob: BlobRef | undefined = jobStatus.blob;
 
@@ -267,7 +267,7 @@ async function uploadVideo(
 
   console.log('posting video...');
 
-  return (await buildVideoEmbed(agent, blob, media)).embed;
+  return buildVideoEmbed(agent, blob, media);
 }
 
 // Travels through the workflow history between postPending, checkPostStatus
@@ -800,7 +800,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
   private async uploadMediaForPost(
     agent: BskyAgent,
     post: PostDetails
-  ): Promise<{ embed: any; images: any[] }> {
+  ): Promise<{ embed: any; images: any[]; warning?: string }> {
     // Separate images and videos
     const imageMedia =
       post.media?.filter((p) => !hasExtension(p.path, 'mp4')) || [];
@@ -821,8 +821,11 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
 
     // Upload videos (only one video per post is supported by Bluesky)
     let videoEmbed: AppBskyEmbedVideo.Main | null = null;
+    let warning: string | undefined;
     if (videoMedia.length > 0) {
-      videoEmbed = await uploadVideo(agent, videoMedia[0]);
+      const built = await uploadVideo(agent, videoMedia[0]);
+      videoEmbed = built.embed;
+      warning = built.warning;
     }
 
     // Determine embed based on media types
@@ -843,7 +846,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
       };
     }
 
-    return { embed, images };
+    return { embed, images, warning };
   }
 
   async postPending(
@@ -1157,6 +1160,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
             postId: result.postId,
             status: 'completed',
             releaseURL: result.releaseURL,
+            ...(result.warning ? { warning: result.warning } : {}),
           },
         ];
       }
@@ -1183,7 +1187,10 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
     const agent = await this.getAgent(integration);
     const [commentPost] = postDetails;
 
-    const { embed } = await this.uploadMediaForPost(agent, commentPost);
+    const { embed, warning } = await this.uploadMediaForPost(
+      agent,
+      commentPost
+    );
 
     const rt = new RichText({
       text: commentPost.message,
@@ -1239,6 +1246,7 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
         releaseURL: `https://bsky.app/profile/${id}/post/${uri
           .split('/')
           .pop()}`,
+        ...(warning ? { warning } : {}),
       },
     ];
   }
