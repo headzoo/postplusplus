@@ -483,7 +483,9 @@ describe('renderPerformancePageGuidance', () => {
       'call listChannelPosts with that integration id and timezone America/New_York'
     );
     expect(guidance).toContain('It needs no report and no READY status');
-    expect(guidance).toContain("The channel's posts can still be read");
+    expect(guidance).toContain(
+      'a question that is only about finding posts needs no call to getChannelPerformanceReport first'
+    );
   });
 
   it('does not add performance guidance on other pages', () => {
@@ -513,7 +515,16 @@ describe('renderPerformancePageGuidance', () => {
       "A channel's posts on the platform (listChannelPosts)"
     );
     expect(withoutPerformancePage).toContain(
-      'keep reading pages until hasMore is false'
+      'Use matching when the user wants to find posts by what they are about'
+    );
+    expect(withoutPerformancePage).toContain(
+      'Do not page through a period to judge its posts yourself'
+    );
+    expect(withoutPerformancePage).toContain(
+      'ask for all the remaining pages together in your next step'
+    );
+    expect(withoutPerformancePage).toContain(
+      'When notRead is above 0, say how many posts could not be read'
     );
   });
 });

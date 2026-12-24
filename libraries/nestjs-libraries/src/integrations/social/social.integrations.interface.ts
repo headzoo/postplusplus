@@ -187,6 +187,12 @@ export const paginateDailyAnalyticsCapture = (
 export interface ChannelAnalyticsSnapshotCapability {
   /** True when post_lifetime pages carry `posts` facts for every post. */
   postFacts?: boolean;
+  /**
+   * What the channel itself puts out that these posts leave out, in plain
+   * words (for example "replies"), so the collected posts are not taken for
+   * everything the channel posted.
+   */
+  postFactsLeftOut?: string[];
   capture(
     request: ChannelAnalyticsCaptureRequest
   ): Promise<ChannelAnalyticsCapturePage>;

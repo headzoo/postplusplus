@@ -101,8 +101,14 @@ const createHarness = () => {
   };
   const manager = {
     getPerformanceIntegrations: jest.fn().mockReturnValue(['x']),
+    getPerformancePostsLeftOut: jest
+      .fn()
+      .mockReturnValue(['replies', 'reposts']),
   };
-  const openai = { generatePerformanceReport: jest.fn() };
+  const openai = {
+    generatePerformanceReport: jest.fn(),
+    findMatchingPosts: jest.fn().mockResolvedValue([]),
+  };
   const documents = {
     listAttachedDocumentsForIntegration: jest.fn().mockResolvedValue([]),
   };
@@ -440,7 +446,7 @@ describe('ChannelPerformanceService', () => {
 
   describe('posts for the chat agent', () => {
     it('reads a page of the last days in the timezone, with what was collected', async () => {
-      const { service, repository } = createHarness();
+      const { service, repository, manager } = createHarness();
       repository.listPerformancePosts.mockResolvedValue({
         posts: [
           post('2', '2026-12-21T03:30:00.000Z', 7, 70),
@@ -473,6 +479,7 @@ describe('ChannelPerformanceService', () => {
         now
       );
 
+      expect(manager.getPerformancePostsLeftOut).toHaveBeenCalledWith('x');
       // 90 days, today included, from midnight in New York.
       expect(repository.listPerformancePosts).toHaveBeenCalledWith(
         'org',
@@ -505,6 +512,7 @@ describe('ChannelPerformanceService', () => {
           earliest: '2026-06-25 Thu 06:00',
           latest: '2026-12-20 Sun 22:30',
           numbersCollectedAt: '2026-12-21 Mon 01:00',
+          notCollected: ['replies', 'reposts'],
         },
         posts: [
           {
@@ -589,6 +597,181 @@ describe('ChannelPerformanceService', () => {
         posts: [],
         collected: { posts: 0, earliest: null, latest: null },
       });
+    });
+
+    it('has a model read the posts and gives back only those that fit a description', async () => {
+      const { service, repository, openai } = createHarness();
+      // 250 posts an hour apart, newest first; one has no text and one is
+      // very long.
+      const newest = Date.parse('2026-12-20T00:00:00.000Z');
+      const rows = Array.from({ length: 250 }, (_, index) =>
+        post(
+          String(250 - index),
+          new Date(newest - index * 3_600_000).toISOString(),
+          1,
+          10,
+          {
+            content:
+              index === 0
+                ? null
+                : index === 1
+                ? `${'y'.repeat(999)}😀 and more`
+                : `post ${250 - index}`,
+          }
+        )
+      );
+      repository.listPerformancePosts.mockResolvedValue({
+        posts: rows,
+        total: 2600,
+      });
+      openai.findMatchingPosts.mockImplementation(
+        async (_lookFor: string, batch: Array<{ number: number }>) =>
+          batch.length === 50
+            ? [
+                { number: 50, reason: 'Unsure: may be about a senator' },
+                { number: 2, reason: 'Calls a law a disgrace' },
+              ]
+            : []
+      );
+
+      const result = await service.getPostsForAgent(
+        'org',
+        'integration',
+        { days: 90, matching: 'Criticises a politician', limit: 50 },
+        now
+      );
+
+      // A whole page of posts is read, whatever limit was asked for.
+      expect(repository.listPerformancePosts).toHaveBeenCalledWith(
+        'org',
+        'integration',
+        expect.objectContaining({ skip: 0, take: 1000 })
+      );
+      // 249 posts with text: four batches of 50 and one of 49.
+      expect(
+        openai.findMatchingPosts.mock.calls.map(([lookFor, batch]) => [
+          lookFor,
+          batch.length,
+        ])
+      ).toEqual([
+        ['Criticises a politician', 50],
+        ['Criticises a politician', 50],
+        ['Criticises a politician', 50],
+        ['Criticises a politician', 50],
+        ['Criticises a politician', 49],
+      ]);
+      const first = openai.findMatchingPosts.mock.calls[0][1];
+      // Cut to 1,000 characters without half of the emoji that sits there.
+      expect(first[0]).toEqual({ number: 1, text: 'y'.repeat(999) });
+      expect(first[1]).toEqual({ number: 2, text: 'post 248' });
+      expect(result).toMatchObject({
+        matching: 'Criticises a politician',
+        read: 250,
+        notRead: 0,
+        readNewest: '2026-12-20 Sun 00:00',
+        readOldest: '2026-12-09 Wed 15:00',
+        found: 8,
+        total: 2600,
+        page: 0,
+        limit: 1000,
+        hasMore: true,
+      });
+      // Only the posts that fit, in the order they were read.
+      expect(
+        result.posts.map((found) => [found.id, (found as any).reason])
+      ).toEqual([
+        ['248', 'Calls a law a disgrace'],
+        ['200', 'Unsure: may be about a senator'],
+        ['198', 'Calls a law a disgrace'],
+        ['150', 'Unsure: may be about a senator'],
+        ['148', 'Calls a law a disgrace'],
+        ['100', 'Unsure: may be about a senator'],
+        ['98', 'Calls a law a disgrace'],
+        ['50', 'Unsure: may be about a senator'],
+      ]);
+      expect(repository.getPerformancePostSources).toHaveBeenCalledWith(
+        'org',
+        'integration',
+        ['248', '200', '198', '150', '148', '100', '98', '50']
+      );
+    });
+
+    it('says how many posts the model could not read, and fails when it read none', async () => {
+      const { service, repository, openai } = createHarness();
+      // Oldest first this time: ids 1 to 150, a day apart.
+      const oldest = Date.parse('2026-07-01T12:00:00.000Z');
+      repository.listPerformancePosts.mockResolvedValue({
+        posts: Array.from({ length: 150 }, (_, index) =>
+          post(
+            String(index + 1),
+            new Date(oldest + index * 86_400_000).toISOString(),
+            1,
+            10
+          )
+        ),
+        total: 150,
+      });
+      // Three batches of 50: the first fails, the second finds a post and
+      // names a number it was never given, the third finds nothing.
+      openai.findMatchingPosts
+        .mockRejectedValueOnce(new Error('rate limit'))
+        .mockResolvedValueOnce([
+          { number: 1, reason: 'Fits' },
+          { number: 99, reason: 'Not in the batch' },
+        ]);
+
+      const partly = await service.getPostsForAgent(
+        'org',
+        'integration',
+        { matching: 'Anything', oldestFirst: true },
+        now
+      );
+
+      expect(partly).toMatchObject({
+        read: 100,
+        notRead: 50,
+        readOldest: '2026-07-01 Wed 12:00',
+        readNewest: '2026-11-27 Fri 12:00',
+        found: 1,
+        hasMore: false,
+      });
+      expect(partly.posts.map((found) => found.id)).toEqual(['51']);
+
+      openai.findMatchingPosts.mockRejectedValue(new Error('rate limit'));
+      await expect(
+        service.getPostsForAgent(
+          'org',
+          'integration',
+          { matching: 'Anything' },
+          now
+        )
+      ).rejects.toThrow('The posts could not be read just now.');
+    });
+
+    it('gives back the first 100 posts that fit and says how many fit', async () => {
+      const { service, repository, openai } = createHarness();
+      repository.listPerformancePosts.mockResolvedValue({
+        posts: Array.from({ length: 150 }, (_, index) =>
+          post(String(150 - index), '2026-12-01T12:00:00.000Z', 1, 10)
+        ),
+        total: 150,
+      });
+      openai.findMatchingPosts.mockImplementation(
+        async (_lookFor: string, batch: Array<{ number: number }>) =>
+          batch.map(({ number }) => ({ number, reason: 'Fits' }))
+      );
+
+      const result = await service.getPostsForAgent(
+        'org',
+        'integration',
+        { matching: 'Anything' },
+        now
+      );
+
+      expect(result).toMatchObject({ read: 150, notRead: 0, found: 150 });
+      expect(result.posts).toHaveLength(100);
+      expect(result.posts[0].id).toBe('150');
+      expect(result.posts[99].id).toBe('51');
     });
 
     it('refuses a date or a timezone it can not read, and a channel without collected posts', async () => {

@@ -284,6 +284,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
 
     return {
       postFacts: true,
+      postFactsLeftOut: ['replies', 'reposts'],
       capture: (request: ChannelAnalyticsCaptureRequest) =>
         this.captureAnalyticsSnapshot(request),
     };

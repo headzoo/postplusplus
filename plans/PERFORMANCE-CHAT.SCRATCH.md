@@ -119,6 +119,21 @@ Still saved twice, once per occurrence: the question when an answer is regenerat
 
 Checked with the real adapter and real Mastra memory (in-memory store, scripted model) in a one-off script outside the repo, because Mastra does not load inside this repo's jest. The spec in the repo (`mastra.service.spec.ts`) uses mocks. Not checked: the Postgres store, a real model, a browser.
 
+## Added on 2026-12-24: the agent can find a channel's posts
+
+The agent could read post text only from a report's basis: a sample, and only for a period a report was started for. Asked for posts of the last 90 days by what they said, it had nothing to read. `listChannelPosts` (`channel.posts.list.tool.ts`, `ChannelPerformanceService.getPostsForAgent`) reads the collected posts (`ChannelAnalyticsPost`) of any channel that has a Performance page, with no report needed:
+
+- **Dates.** `days` for the last N days, or `from` and `to`, in a timezone; with neither, everything collected.
+- **Words.** `search` keeps posts whose text contains any of the terms (`contains`, any case, `%` and `_` escaped).
+- **Meaning.** `matching` is a description of what to look for. `OpenaiService.findMatchingPosts` (gpt-4.1) reads the posts in batches of 50, all batches of a call at once, 1,000 posts to a call of the tool, and only the posts that fit come back (the first 100; `found` is how many fit), each with a reason. Each batch gives up after 20 seconds and one more try. A batch that fails is counted in `notRead`; if all fail the call fails. `readNewest` and `readOldest` are the times of the two ends of the page that was read.
+- **What is missing.** The result says how far back posts were collected and what the provider never collects (`postFactsLeftOut` on the provider's `analyticsSnapshot`; X leaves out replies and reposts).
+
+The first version had the agent read every post itself, page by page. The review showed that 1,500 posts make a prompt of about 178,000 tokens, sent again with every later message of the thread, and that pages read one after another use up the agent's five steps before it answers. So the reading moved to the server.
+
+Why the sizes are what they are: the chat sends nothing to the browser while a tool runs, and nginx (`var/docker/nginx.conf`, `location /api/`) gives up after its default 60 seconds without a byte. So a call must end well inside a minute: all of its batches run at once, and none may take longer than 20 seconds twice. Nothing limits how many of these requests run at the same time across users.
+
+Not checked: `findMatchingPosts` against the real OpenAI API (the spec mocks it), how long 20 batches at once really take, and the agent using the tool in a real chat.
+
 ## What could not be checked on this machine
 
 - The chat in a browser, and a real conversation with the agent: the backend does not start here (no Temporal). So these are unproven until deployed: that the model writes the `[follow-ups]` block reliably, that the buttons look right in the card, and that a saved conversation comes back after a reload.

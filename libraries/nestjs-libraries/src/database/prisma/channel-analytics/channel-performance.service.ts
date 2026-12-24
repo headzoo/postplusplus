@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   ChannelAudienceMembership,
@@ -15,6 +16,7 @@ import {
 import { createHash } from 'crypto';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import dayjs from 'dayjs';
+import { chunk } from 'lodash';
 import timezonePlugin from 'dayjs/plugin/timezone';
 import utc from 'dayjs/plugin/utc';
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
@@ -57,9 +59,21 @@ const REPORT_MODEL = 'gpt-5.2';
 const AGENT_POSTS_PER_PAGE = 100;
 const AGENT_POST_CONTENT_LENGTH = 1_000;
 const AGENT_TIME_FORMAT = 'YYYY-MM-DD ddd HH:mm';
+// When the agent asks for posts that fit a description, a model reads them:
+// this many for one call of the tool, in batches that are all read at once,
+// so that a call takes about as long as its slowest batch. The chat sends
+// nothing while a tool runs, and a proxy in front of it gives up after a
+// minute of that.
+const MATCHING_POSTS_PER_PAGE = 1_000;
+const MATCHING_BATCH = 50;
+const MATCHING_MAX_RETURNED = 100;
 const REPORT_WRITTEN_FORMAT = 'MMM D, YYYY h:mm A';
 
 export type PerformanceWindowDays = 7 | 30 | 90;
+
+type PerformancePostRow = Awaited<
+  ReturnType<ChannelAnalyticsRepository['getPerformancePosts']>
+>[number];
 
 export type PerformancePostKind = 'quote' | 'video' | 'image' | 'link' | 'text';
 
@@ -290,8 +304,9 @@ export class ChannelPerformanceService {
   /**
    * The channel's own posts as they were collected, for the chat agent to
    * read: one page, newest first, of some days or of everything collected,
-   * and optionally only the posts with certain words in their text. It needs
-   * no report.
+   * and optionally only the posts with certain words in their text. With
+   * `matching`, a model reads the page and only the posts that fit that
+   * description come back. It needs no report.
    */
   async getPostsForAgent(
     organizationId: string,
@@ -301,6 +316,7 @@ export class ChannelPerformanceService {
       from?: string;
       to?: string;
       search?: string[];
+      matching?: string;
       timezone?: string;
       oldestFirst?: boolean;
       page?: number;
@@ -323,7 +339,9 @@ export class ChannelPerformanceService {
     const until =
       !query.days && query.to ? this.localDate(query.to, timezone, 1) : null;
     const page = query.page || 0;
-    const limit = query.limit || AGENT_POSTS_PER_PAGE;
+    const limit = query.matching
+      ? MATCHING_POSTS_PER_PAGE
+      : query.limit || AGENT_POSTS_PER_PAGE;
     const [{ posts: rows, total }, span, syncState] = await Promise.all([
       this._repository.listPerformancePosts(organizationId, integrationId, {
         ...(from ? { from: from.toDate() } : {}),
@@ -336,7 +354,14 @@ export class ChannelPerformanceService {
       this._repository.getPerformancePostsSpan(organizationId, integrationId),
       this._repository.getSyncState(organizationId, integrationId),
     ]);
-    const posts = await this.toPosts(organizationId, integrationId, rows);
+    const matched = query.matching
+      ? await this.findMatching(rows, query.matching)
+      : null;
+    const posts = await this.toPosts(
+      organizationId,
+      integrationId,
+      matched ? matched.rows.slice(0, MATCHING_MAX_RETURNED) : rows
+    );
     const local = (value: Date | null | undefined) =>
       value ? this.localTime(value, timezone).format(AGENT_TIME_FORMAT) : null;
     return {
@@ -345,6 +370,21 @@ export class ChannelPerformanceService {
       from: from ? from.format('YYYY-MM-DD') : null,
       to: query.days ? today.format('YYYY-MM-DD') : query.to || null,
       search: query.search || [],
+      ...(matched
+        ? {
+            matching: query.matching,
+            read: matched.read,
+            notRead: rows.length - matched.read,
+            // The page is in order of time, so these are its two ends.
+            readNewest: local(
+              rows[query.oldestFirst ? rows.length - 1 : 0]?.publishedAt
+            ),
+            readOldest: local(
+              rows[query.oldestFirst ? 0 : rows.length - 1]?.publishedAt
+            ),
+            found: matched.rows.length,
+          }
+        : {}),
       total,
       page,
       limit,
@@ -354,12 +394,18 @@ export class ChannelPerformanceService {
         earliest: local(span._min.publishedAt),
         latest: local(span._max.publishedAt),
         numbersCollectedAt: local(syncState?.lastSuccessfulSnapshotAt),
+        notCollected: this._integrationManager.getPerformancePostsLeftOut(
+          channel.providerIdentifier
+        ),
       },
       posts: posts.map((post) => ({
         ...this.toAgentPost(post, timezone, AGENT_POST_CONTENT_LENGTH),
         url: post.url,
         ...((post.content || '').length > AGENT_POST_CONTENT_LENGTH
           ? { contentCut: true }
+          : {}),
+        ...(matched
+          ? { reason: matched.reasons.get(post.externalPostId) || '' }
           : {}),
       })),
     };
@@ -877,7 +923,7 @@ export class ChannelPerformanceService {
       ),
       kind: post.kind,
       source: post.source.label || post.source.key,
-      content: (post.content || '').slice(0, length),
+      content: cutText(post.content || '', length),
       impressions: post.impressions,
       likes: post.likes,
       replies: post.replies,
@@ -887,10 +933,65 @@ export class ChannelPerformanceService {
     };
   }
 
+  /**
+   * The rows a model judges to fit a description of what to look for, with
+   * its reason for each. A batch it could not read is left out, and its posts
+   * are not counted as read.
+   */
+  private async findMatching(rows: PerformancePostRow[], lookFor: string) {
+    // A post without text has nothing to judge: it counts as read.
+    const batches = chunk(
+      rows.filter((row) => row.content?.trim()),
+      MATCHING_BATCH
+    );
+    const answers = await Promise.allSettled(
+      batches.map((batch) =>
+        this._openaiService.findMatchingPosts(
+          lookFor,
+          batch.map((row, index) => ({
+            number: index + 1,
+            text: cutText(row.content || '', AGENT_POST_CONTENT_LENGTH),
+          }))
+        )
+      )
+    );
+    const reasons = new Map<string, string>();
+    let unread = 0;
+    answers.forEach((answer, index) => {
+      if (answer.status === 'rejected') {
+        unread += batches[index].length;
+        this._logger.warn(
+          `Matching posts could not be read: ${
+            answer.reason instanceof Error
+              ? answer.reason.message
+              : String(answer.reason)
+          }`
+        );
+        return;
+      }
+      for (const match of answer.value) {
+        const row = batches[index][match.number - 1];
+        if (row) {
+          reasons.set(row.externalPostId, match.reason);
+        }
+      }
+    });
+    if (unread && unread === sum(batches.map((batch) => batch.length))) {
+      throw new ServiceUnavailableException(
+        'The posts could not be read just now.'
+      );
+    }
+    return {
+      rows: rows.filter((row) => reasons.has(row.externalPostId)),
+      reasons,
+      read: rows.length - unread,
+    };
+  }
+
   private async toPosts(
     organizationId: string,
     integrationId: string,
-    rows: Awaited<ReturnType<ChannelAnalyticsRepository['getPerformancePosts']>>
+    rows: PerformancePostRow[]
   ) {
     const sources = await this._repository.getPerformancePostSources(
       organizationId,
@@ -908,9 +1009,7 @@ export class ChannelPerformanceService {
   }
 
   private toPost(
-    row: Awaited<
-      ReturnType<ChannelAnalyticsRepository['getPerformancePosts']>
-    >[number],
+    row: PerformancePostRow,
     source?: Awaited<
       ReturnType<ChannelAnalyticsRepository['getPerformancePostSources']>
     >[number]
@@ -1224,6 +1323,10 @@ export class ChannelPerformanceService {
     }
   }
 }
+
+// The start of a text. A cut never leaves half of an emoji at the end.
+const cutText = (value: string, length: number) =>
+  value.slice(0, length).replace(/[\uD800-\uDBFF]$/, '');
 
 const sum = (values: number[]) =>
   values.reduce((total, value) => total + value, 0);

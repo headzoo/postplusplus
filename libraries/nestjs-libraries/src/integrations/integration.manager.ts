@@ -192,6 +192,14 @@ export class IntegrationManager {
       .map((provider) => provider.identifier);
   }
 
+  getPerformancePostsLeftOut(providerIdentifier: string) {
+    return (
+      this.getAvailableSocialIntegrations().find(
+        (provider) => provider.identifier === providerIdentifier
+      )?.analyticsSnapshot?.postFactsLeftOut || []
+    );
+  }
+
   getPostRulesCapabilities(): {
     [providerIdentifier: string]: {
       actions: string[];

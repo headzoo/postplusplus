@@ -124,6 +124,11 @@ describe('XProvider analytics follower totals', () => {
     });
     const provider = new XProvider();
     expect(provider.analyticsSnapshot!.postFacts).toBe(true);
+    // The timeline is asked for without them (see the exclude above).
+    expect(provider.analyticsSnapshot!.postFactsLeftOut).toEqual([
+      'replies',
+      'reposts',
+    ]);
 
     const page = await provider.analyticsSnapshot!.capture({
       ...baseRequest,

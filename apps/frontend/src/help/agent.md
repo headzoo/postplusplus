@@ -79,7 +79,7 @@ Open **Threads** (panel beside channels, or the **Threads** button on mobile) to
 
 You can connect Post++ as an MCP server from other tools (Cursor, Claude, and similar). Set that up under [Settings → Developers](/help/settings#developers-and-approved-apps) (API key, MCP client configuration). See **Settings → Public API** for MCP and Public API details.
 
-MCP clients can read a Pipeline's weekly schedule with `getPipelineSchedule` the numbers behind a channel's Performance report with `getChannelPerformanceReport`, and a channel's collected posts, by date or by the words they contain, with `listChannelPosts`. Changing a schedule (`updatePipelineSchedule`) works only in Post++ itself, where you are there to agree to it.
+MCP clients can read a Pipeline's weekly schedule with `getPipelineSchedule`, the numbers behind a channel's Performance report with `getChannelPerformanceReport`, and a channel's collected posts with `listChannelPosts`: by date, by the words they contain, or by a description of what they are about. Changing a schedule (`updatePipelineSchedule`) works only in Post++ itself, where you are there to agree to it.
 
 MCP clients can use `listPipelines` to discover each Pipeline’s reference-image metadata, then pass that Pipeline ID to `generateImageTool`. Pipeline references are used by default; set `usePipelineReferences` to `false` only for an explicitly off-brand request.
 

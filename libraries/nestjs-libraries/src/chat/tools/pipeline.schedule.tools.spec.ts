@@ -213,13 +213,14 @@ describe('pipeline schedule and performance report tools', () => {
       search: ['trump'],
       total: 1,
       page: 0,
-      limit: 300,
+      limit: 200,
       hasMore: false,
       collected: {
         posts: 900,
         earliest: '2026-06-25 Thu 06:00',
         latest: '2026-12-24 Thu 09:00',
         numbersCollectedAt: null as string | null,
+        notCollected: ['replies', 'reposts'],
       },
       posts: [
         {
@@ -249,7 +250,7 @@ describe('pipeline schedule and performance report tools', () => {
         days: 90,
         search: ['trump'],
         timezone: 'America/New_York',
-        limit: 300,
+        limit: 200,
       },
       createMcpContext('org-2')
     );
@@ -261,10 +262,38 @@ describe('pipeline schedule and performance report tools', () => {
         days: 90,
         search: ['trump'],
         timezone: 'America/New_York',
-        limit: 300,
+        limit: 200,
       }
     );
     expect(result).toEqual({ output: page });
+
+    // What a search by description adds to the page.
+    const matched = {
+      ...page,
+      search: [] as string[],
+      matching: 'Criticises a politician',
+      read: 1000,
+      notRead: 50,
+      readNewest: '2026-12-24 Thu 09:00',
+      readOldest: '2026-10-02 Fri 08:00',
+      found: 1,
+      total: 1400,
+      limit: 1000,
+      hasMore: true,
+      posts: [{ ...page.posts[0], reason: 'Unsure: may be irony' }],
+    };
+    performanceService.getPostsForAgent.mockResolvedValue(matched);
+
+    await expect(
+      tool.execute!(
+        {
+          integrationId: 'channel-1',
+          days: 90,
+          matching: 'Criticises a politician',
+        },
+        createMcpContext('org-2')
+      )
+    ).resolves.toEqual({ output: matched });
   });
 
   it('accepts days or dates for the posts of a channel, not both', () => {
@@ -281,9 +310,39 @@ describe('pipeline schedule and performance report tools', () => {
     expect(parse({ from: '2026-12-24', to: '2026-09-01' })).toBe(false);
     expect(parse({ from: 'Sept 1' })).toBe(false);
     expect(parse({ days: 0 })).toBe(false);
-    expect(parse({ limit: 301 })).toBe(false);
-    expect(parse({ search: ['Trump', 'pro-life'] })).toBe(true);
-    expect(parse({ search: [] })).toBe(false);
-    expect(parse({ search: ['a'] })).toBe(false);
+    expect(parse({ limit: 200 })).toBe(true);
+    expect(parse({ limit: 201 })).toBe(false);
+    expect(parse({ search: ['Trump', 'pro-life', '#'] })).toBe(true);
+    expect(parse({ matching: 'x'.repeat(501) })).toBe(false);
+  });
+
+  it('takes an empty value from the model as a field that was not given', async () => {
+    const performanceService = {
+      getPostsForAgent: jest.fn().mockResolvedValue({}),
+    };
+    const tool = new ChannelPostsListTool(performanceService as any).run();
+
+    await tool.execute!(
+      {
+        integrationId: 'channel-1',
+        days: 90,
+        from: '',
+        to: '',
+        search: [' Trump ', '  '],
+        matching: '  Criticises religion or a politician ',
+        timezone: '',
+      } as any,
+      createUiContext()
+    );
+
+    expect(performanceService.getPostsForAgent).toHaveBeenCalledWith(
+      organizationId,
+      'channel-1',
+      {
+        days: 90,
+        search: ['Trump'],
+        matching: 'Criticises religion or a politician',
+      }
+    );
   });
 });
