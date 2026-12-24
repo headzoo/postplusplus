@@ -54,6 +54,9 @@ const REPORT_DOCUMENT_MAX_COUNT = 8;
 const REPORT_DOCUMENT_MAX_CONTENT_LENGTH = 6_000;
 // The chat agent writes the report (see load.tools.service.ts). Its model.
 const REPORT_MODEL = 'gpt-5.2';
+const AGENT_POSTS_PER_PAGE = 100;
+const AGENT_POST_CONTENT_LENGTH = 1_000;
+const AGENT_TIME_FORMAT = 'YYYY-MM-DD ddd HH:mm';
 const REPORT_WRITTEN_FORMAT = 'MMM D, YYYY h:mm A';
 
 export type PerformanceWindowDays = 7 | 30 | 90;
@@ -281,6 +284,84 @@ export class ChannelPerformanceService {
         )} · ${report.model}`,
       },
       basis: { ...basis, strategy: { id: strategyId, summary } },
+    };
+  }
+
+  /**
+   * The channel's own posts as they were collected, for the chat agent to
+   * read: one page, newest first, of some days or of everything collected,
+   * and optionally only the posts with certain words in their text. It needs
+   * no report.
+   */
+  async getPostsForAgent(
+    organizationId: string,
+    integrationId: string,
+    query: {
+      days?: number;
+      from?: string;
+      to?: string;
+      search?: string[];
+      timezone?: string;
+      oldestFirst?: boolean;
+      page?: number;
+      limit?: number;
+    },
+    now = new Date()
+  ) {
+    const timezone = query.timezone || 'UTC';
+    const today = this.localTime(now, timezone);
+    const channel = await this.getSupportedChannel(
+      organizationId,
+      integrationId
+    );
+    const from = query.days
+      ? this.localDayStart(now, timezone, query.days - 1)
+      : query.from
+      ? this.localDate(query.from, timezone)
+      : null;
+    // The day after the last one asked for: its posts are not included.
+    const until =
+      !query.days && query.to ? this.localDate(query.to, timezone, 1) : null;
+    const page = query.page || 0;
+    const limit = query.limit || AGENT_POSTS_PER_PAGE;
+    const [{ posts: rows, total }, span, syncState] = await Promise.all([
+      this._repository.listPerformancePosts(organizationId, integrationId, {
+        ...(from ? { from: from.toDate() } : {}),
+        ...(until ? { to: until.toDate() } : {}),
+        search: query.search,
+        oldestFirst: query.oldestFirst,
+        skip: page * limit,
+        take: limit,
+      }),
+      this._repository.getPerformancePostsSpan(organizationId, integrationId),
+      this._repository.getSyncState(organizationId, integrationId),
+    ]);
+    const posts = await this.toPosts(organizationId, integrationId, rows);
+    const local = (value: Date | null | undefined) =>
+      value ? this.localTime(value, timezone).format(AGENT_TIME_FORMAT) : null;
+    return {
+      channel: { id: channel.id, name: channel.name },
+      timezone,
+      from: from ? from.format('YYYY-MM-DD') : null,
+      to: query.days ? today.format('YYYY-MM-DD') : query.to || null,
+      search: query.search || [],
+      total,
+      page,
+      limit,
+      hasMore: (page + 1) * limit < total,
+      collected: {
+        posts: span._count._all,
+        earliest: local(span._min.publishedAt),
+        latest: local(span._max.publishedAt),
+        numbersCollectedAt: local(syncState?.lastSuccessfulSnapshotAt),
+      },
+      posts: posts.map((post) => ({
+        ...this.toAgentPost(post, timezone, AGENT_POST_CONTENT_LENGTH),
+        url: post.url,
+        ...((post.content || '').length > AGENT_POST_CONTENT_LENGTH
+          ? { contentCut: true }
+          : {}),
+      })),
     };
   }
 
@@ -528,19 +609,7 @@ export class ChannelPerformanceService {
         integrationId
       ),
     ]);
-    const sources = await this._repository.getPerformancePostSources(
-      organizationId,
-      integrationId,
-      rows.map((row) => row.externalPostId)
-    );
-    const sourceByPostId = new Map(
-      sources.flatMap((source) =>
-        source.releaseId ? [[source.releaseId, source] as const] : []
-      )
-    );
-    const all = rows.map((row) =>
-      this.toPost(row, sourceByPostId.get(row.externalPostId))
-    );
+    const all = await this.toPosts(organizationId, integrationId, rows);
     const posts = all.filter(
       (post) => new Date(post.publishedAt).getTime() >= from.getTime()
     );
@@ -793,23 +862,49 @@ export class ChannelPerformanceService {
         ...numbers,
         topPostIds: topPosts.map((post) => post.externalPostId),
       },
-      posts: [...best, ...spread, ...weakest].map((post) => ({
-        id: post.externalPostId,
-        publishedAt: this.localTime(
-          post.publishedAt,
-          performance.timezone
-        ).format('YYYY-MM-DD ddd HH:mm'),
-        kind: post.kind,
-        source: post.source.label || post.source.key,
-        content: (post.content || '').slice(0, REPORT_POST_CONTENT_LENGTH),
-        impressions: post.impressions,
-        likes: post.likes,
-        replies: post.replies,
-        reposts: post.reposts,
-        quotes: post.quotes,
-        bookmarks: post.bookmarks,
-      })),
+      posts: [...best, ...spread, ...weakest].map((post) =>
+        this.toAgentPost(post, performance.timezone, REPORT_POST_CONTENT_LENGTH)
+      ),
     };
+  }
+
+  /** A post as the chat agent reads it: local time, and text cut to a length. */
+  private toAgentPost(post: PerformancePost, timezone: string, length: number) {
+    return {
+      id: post.externalPostId,
+      publishedAt: this.localTime(post.publishedAt, timezone).format(
+        AGENT_TIME_FORMAT
+      ),
+      kind: post.kind,
+      source: post.source.label || post.source.key,
+      content: (post.content || '').slice(0, length),
+      impressions: post.impressions,
+      likes: post.likes,
+      replies: post.replies,
+      reposts: post.reposts,
+      quotes: post.quotes,
+      bookmarks: post.bookmarks,
+    };
+  }
+
+  private async toPosts(
+    organizationId: string,
+    integrationId: string,
+    rows: Awaited<ReturnType<ChannelAnalyticsRepository['getPerformancePosts']>>
+  ) {
+    const sources = await this._repository.getPerformancePostSources(
+      organizationId,
+      integrationId,
+      rows.map((row) => row.externalPostId)
+    );
+    const sourceByPostId = new Map(
+      sources.flatMap((source) =>
+        source.releaseId ? [[source.releaseId, source] as const] : []
+      )
+    );
+    return rows.map((row) =>
+      this.toPost(row, sourceByPostId.get(row.externalPostId))
+    );
   }
 
   private toPost(
@@ -1103,6 +1198,18 @@ export class ChannelPerformanceService {
         .format('YYYY-MM-DD'),
       timezone
     );
+  }
+
+  /**
+   * Midnight in the timezone on a day written as YYYY-MM-DD, or on a day a
+   * number of days after it.
+   */
+  private localDate(day: string, timezone: string, daysAfter = 0) {
+    const named = dayjs.utc(day);
+    if (!named.isValid() || named.format('YYYY-MM-DD') !== day) {
+      throw new BadRequestException('Unsupported date');
+    }
+    return dayjs.tz(named.add(daysAfter, 'day').format('YYYY-MM-DD'), timezone);
   }
 
   private localTime(value: Date | string, timezone: string) {

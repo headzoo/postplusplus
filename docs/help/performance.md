@@ -57,6 +57,7 @@ The assistant that wrote the report is the one you talk to, in the same conversa
 
 - **Prompt buttons.** After the report, and after each answer, the assistant offers a few prompts that follow from what it just said. Click one to send it, or type your own.
 - **Schedule changes.** The assistant can change a [Pipeline's weekly schedule](/help/pipelines#weekly-schedule), for example to post less or at other times. It first shows the schedule now and the one it proposes, in the Pipeline's timezone, and changes it only after you agree. Posts a slot has already picked up, about a day ahead, keep their old time.
+- **Find posts.** The assistant can read every post collected for the channel, not only the report's sample: all the posts of a period, older posts as far back as they were collected, or the posts that contain words you name. Ask, for example, for your posts about a topic in the last 90 days, whatever period the page shows. It lists what it finds with the date and a link. To find posts by topic or tone it reads them all, so that takes longer on a channel with many posts. As on the rest of the page, replies and reposts you made are not included.
 - **One conversation per report.** The conversation is saved with its report and is there when you come back. A new report starts a new conversation. These conversations also appear under **Threads** on the [Agent](/help/agent#threads) page.
 
 The report and each answer are written by an AI model. Nothing is sent until you click **Write the report**, send a message or click a prompt.

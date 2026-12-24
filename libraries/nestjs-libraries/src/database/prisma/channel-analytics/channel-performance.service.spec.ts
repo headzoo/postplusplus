@@ -79,6 +79,12 @@ const createHarness = () => {
     getPerformancePosts: jest.fn().mockResolvedValue([]),
     getPerformancePostSources: jest.fn().mockResolvedValue([]),
     countPerformancePosts: jest.fn().mockResolvedValue(0),
+    listPerformancePosts: jest.fn().mockResolvedValue({ posts: [], total: 0 }),
+    getPerformancePostsSpan: jest.fn().mockResolvedValue({
+      _count: { _all: 0 },
+      _min: { publishedAt: null },
+      _max: { publishedAt: null },
+    }),
     getDailyPoints: jest.fn().mockResolvedValue([]),
     getSyncState: jest.fn().mockResolvedValue(null),
     getLatestPerformanceReport: jest.fn().mockResolvedValue(null),
@@ -429,6 +435,177 @@ describe('ChannelPerformanceService', () => {
       captureQueued: true,
       deepCaptureQueued: true,
       interactionsTrackedSince: null,
+    });
+  });
+
+  describe('posts for the chat agent', () => {
+    it('reads a page of the last days in the timezone, with what was collected', async () => {
+      const { service, repository } = createHarness();
+      repository.listPerformancePosts.mockResolvedValue({
+        posts: [
+          post('2', '2026-12-21T03:30:00.000Z', 7, 70),
+          post('1', '2026-12-01T15:00:00.000Z', 3, 30, {
+            content: 'x'.repeat(1200),
+          }),
+        ],
+        total: 240,
+      });
+      repository.getPerformancePostSources.mockResolvedValue([
+        {
+          releaseId: '2',
+          creationMethod: 'UNKNOWN',
+          pipelineQueueItem: { pipeline: { id: 'p1', name: 'Funny' } },
+        },
+      ]);
+      repository.getPerformancePostsSpan.mockResolvedValue({
+        _count: { _all: 900 },
+        _min: { publishedAt: new Date('2026-06-25T10:00:00.000Z') },
+        _max: { publishedAt: new Date('2026-12-21T03:30:00.000Z') },
+      });
+      repository.getSyncState.mockResolvedValue({
+        lastSuccessfulSnapshotAt: new Date('2026-12-21T06:00:00.000Z'),
+      });
+
+      const result = await service.getPostsForAgent(
+        'org',
+        'integration',
+        { days: 90, timezone: 'America/New_York', page: 1, search: ['trump'] },
+        now
+      );
+
+      // 90 days, today included, from midnight in New York.
+      expect(repository.listPerformancePosts).toHaveBeenCalledWith(
+        'org',
+        'integration',
+        {
+          from: new Date('2026-09-23T04:00:00.000Z'),
+          search: ['trump'],
+          oldestFirst: undefined,
+          skip: 100,
+          take: 100,
+        }
+      );
+      expect(repository.getPerformancePostSources).toHaveBeenCalledWith(
+        'org',
+        'integration',
+        ['2', '1']
+      );
+      expect(result).toEqual({
+        channel: { id: 'integration', name: 'Sean' },
+        timezone: 'America/New_York',
+        from: '2026-09-23',
+        to: '2026-12-21',
+        search: ['trump'],
+        total: 240,
+        page: 1,
+        limit: 100,
+        hasMore: true,
+        collected: {
+          posts: 900,
+          earliest: '2026-06-25 Thu 06:00',
+          latest: '2026-12-20 Sun 22:30',
+          numbersCollectedAt: '2026-12-21 Mon 01:00',
+        },
+        posts: [
+          {
+            id: '2',
+            publishedAt: '2026-12-20 Sun 22:30',
+            url: 'https://x.com/i/status/2',
+            kind: 'text',
+            source: 'Funny',
+            content: 'post 2',
+            impressions: 70,
+            likes: 7,
+            replies: 1,
+            reposts: 2,
+            quotes: 0,
+            bookmarks: 0,
+          },
+          expect.objectContaining({
+            id: '1',
+            source: 'platform',
+            content: 'x'.repeat(1000),
+            contentCut: true,
+          }),
+        ],
+      });
+    });
+
+    it('reads from and to as whole days, and everything without them', async () => {
+      const { service, repository } = createHarness();
+
+      const dated = await service.getPostsForAgent(
+        'org',
+        'integration',
+        {
+          from: '2026-10-01',
+          to: '2026-10-31',
+          timezone: 'America/New_York',
+          oldestFirst: true,
+          limit: 300,
+        },
+        now
+      );
+      const everything = await service.getPostsForAgent(
+        'org',
+        'integration',
+        {},
+        now
+      );
+
+      // To the end of the 31st: midnight of Nov 1, after the clocks changed.
+      expect(repository.listPerformancePosts).toHaveBeenNthCalledWith(
+        1,
+        'org',
+        'integration',
+        {
+          from: new Date('2026-10-01T04:00:00.000Z'),
+          to: new Date('2026-11-01T04:00:00.000Z'),
+          search: undefined,
+          oldestFirst: true,
+          skip: 0,
+          take: 300,
+        }
+      );
+      expect(dated).toMatchObject({ from: '2026-10-01', to: '2026-10-31' });
+      expect(repository.listPerformancePosts).toHaveBeenNthCalledWith(
+        2,
+        'org',
+        'integration',
+        {
+          search: undefined,
+          oldestFirst: undefined,
+          skip: 0,
+          take: 100,
+        }
+      );
+      expect(everything).toMatchObject({
+        timezone: 'UTC',
+        from: null,
+        to: null,
+        search: [],
+        total: 0,
+        hasMore: false,
+        posts: [],
+        collected: { posts: 0, earliest: null, latest: null },
+      });
+    });
+
+    it('refuses a date or a timezone it can not read, and a channel without collected posts', async () => {
+      const { service, manager } = createHarness();
+
+      await expect(
+        service.getPostsForAgent('org', 'integration', { from: '2026-02-31' })
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.getPostsForAgent('org', 'integration', {
+          timezone: 'Mars/Base',
+        })
+      ).rejects.toThrow(BadRequestException);
+      manager.getPerformanceIntegrations.mockReturnValue([]);
+      await expect(
+        service.getPostsForAgent('org', 'integration', {})
+      ).rejects.toThrow('Performance is unavailable for this channel');
     });
   });
 

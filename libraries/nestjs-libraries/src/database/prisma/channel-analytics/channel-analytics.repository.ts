@@ -633,23 +633,80 @@ export class ChannelAnalyticsRepository {
         integrationId,
         publishedAt: { gte: from, lt: to },
       },
-      select: {
-        externalPostId: true,
-        publishedAt: true,
-        url: true,
-        content: true,
-        media: true,
-        hasLink: true,
-        quotedExternalPostId: true,
-        metrics: true,
-      },
+      select: performancePostSelect,
       orderBy: [{ publishedAt: 'asc' }, { externalPostId: 'asc' }],
     });
+  }
+
+  /**
+   * One page of a channel's collected posts, newest first unless asked
+   * otherwise, with how many there are in all. `search` keeps the posts whose
+   * text holds any of the terms, in any letter case.
+   */
+  async listPerformancePosts(
+    organizationId: string,
+    integrationId: string,
+    query: {
+      from?: Date;
+      to?: Date;
+      search?: string[];
+      oldestFirst?: boolean;
+      skip: number;
+      take: number;
+    }
+  ) {
+    const where = {
+      organizationId,
+      integrationId,
+      ...(query.from || query.to
+        ? {
+            publishedAt: {
+              ...(query.from ? { gte: query.from } : {}),
+              ...(query.to ? { lt: query.to } : {}),
+            },
+          }
+        : {}),
+      ...(query.search?.length
+        ? {
+            OR: query.search.map((term) => ({
+              content: {
+                contains: escapeLike(term),
+                mode: 'insensitive' as const,
+              },
+            })),
+          }
+        : {}),
+    };
+    const direction = query.oldestFirst ? ('asc' as const) : ('desc' as const);
+    const [posts, total] = await Promise.all([
+      this._analytics.model.channelAnalyticsPost.findMany({
+        where,
+        select: performancePostSelect,
+        orderBy: [{ publishedAt: direction }, { externalPostId: direction }],
+        skip: query.skip,
+        take: query.take,
+      }),
+      this._analytics.model.channelAnalyticsPost.count({ where }),
+    ]);
+    return { posts, total };
   }
 
   countPerformancePosts(organizationId: string, integrationId: string) {
     return this._analytics.model.channelAnalyticsPost.count({
       where: { organizationId, integrationId },
+    });
+  }
+
+  /**
+   * How many posts were collected for a channel, and when the first and the
+   * last of them were published.
+   */
+  getPerformancePostsSpan(organizationId: string, integrationId: string) {
+    return this._analytics.model.channelAnalyticsPost.aggregate({
+      where: { organizationId, integrationId },
+      _count: { _all: true },
+      _min: { publishedAt: true },
+      _max: { publishedAt: true },
     });
   }
 
@@ -955,6 +1012,20 @@ export class ChannelAnalyticsRepository {
     }) as Promise<T>;
   }
 }
+
+const performancePostSelect = {
+  externalPostId: true,
+  publishedAt: true,
+  url: true,
+  content: true,
+  media: true,
+  hasLink: true,
+  quotedExternalPostId: true,
+  metrics: true,
+} as const;
+
+// In a `contains` filter, % and _ stand for any text unless they are escaped.
+const escapeLike = (term: string) => term.replace(/[\\%_]/g, '\\$&');
 
 const utcDay = (value: Date) =>
   new Date(

@@ -16,6 +16,7 @@ import { PipelineContextDocumentReadTool } from '@gitroom/nestjs-libraries/chat/
 import { PipelineScheduleGetTool } from '@gitroom/nestjs-libraries/chat/tools/pipeline.schedule.get.tool';
 import { PipelineScheduleUpdateTool } from '@gitroom/nestjs-libraries/chat/tools/pipeline.schedule.update.tool';
 import { ChannelPerformanceReportTool } from '@gitroom/nestjs-libraries/chat/tools/channel.performance.report.tool';
+import { ChannelPostsListTool } from '@gitroom/nestjs-libraries/chat/tools/channel.posts.list.tool';
 import { ContextDocumentsListTool } from '@gitroom/nestjs-libraries/chat/tools/context-documents.list.tool';
 import { ContextDocumentReadTool } from '@gitroom/nestjs-libraries/chat/tools/context-documents.read.tool';
 import { FollowerChannelsTool } from '@gitroom/nestjs-libraries/chat/tools/follower.channels.tool';
@@ -63,6 +64,7 @@ export const toolList = [
   PipelineScheduleGetTool,
   PipelineScheduleUpdateTool,
   ChannelPerformanceReportTool,
+  ChannelPostsListTool,
   ContextDocumentsListTool,
   ContextDocumentReadTool,
   AgentSkillsListTool,

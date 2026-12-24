@@ -476,6 +476,16 @@ describe('renderPerformancePageGuidance', () => {
     );
   });
 
+  it("sends the agent to the channel's posts, whatever the report's period or status", () => {
+    const guidance = renderPerformancePageGuidance(performancePage);
+
+    expect(guidance).toContain(
+      'call listChannelPosts with that integration id and timezone America/New_York'
+    );
+    expect(guidance).toContain('It needs no report and no READY status');
+    expect(guidance).toContain("The channel's posts can still be read");
+  });
+
   it('does not add performance guidance on other pages', () => {
     expect(renderPerformancePageGuidance(null)).toBe('');
   });
@@ -497,6 +507,13 @@ describe('renderPerformancePageGuidance', () => {
     expect(withPerformancePage).toContain('Live Performance-page context');
     expect(withoutPerformancePage).not.toContain(
       'Live Performance-page context'
+    );
+    // Finding posts is not only for the Performance page.
+    expect(withoutPerformancePage).toContain(
+      "A channel's posts on the platform (listChannelPosts)"
+    );
+    expect(withoutPerformancePage).toContain(
+      'keep reading pages until hasMore is false'
     );
   });
 });

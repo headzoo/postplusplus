@@ -28,6 +28,11 @@ const createHarness = () => {
       findMany: jest.fn(),
     },
     post: { findMany: jest.fn() },
+    channelAnalyticsPost: {
+      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+      aggregate: jest.fn(),
+    },
   };
   const repository = new ChannelAnalyticsRepository(
     { model: analytics } as any,
@@ -923,6 +928,66 @@ describe('ChannelAnalyticsRepository', () => {
       })
     );
     expect(tx.channelAnalyticsSyncState.upsert).not.toHaveBeenCalled();
+  });
+
+  it("lists a page of a channel's posts by dates and words, newest first", async () => {
+    const { repository, analytics } = createHarness();
+    analytics.channelAnalyticsPost.findMany.mockResolvedValue([
+      { externalPostId: '2' },
+    ]);
+    analytics.channelAnalyticsPost.count.mockResolvedValue(41);
+
+    await expect(
+      repository.listPerformancePosts('org', 'integration', {
+        from: new Date('2026-09-23T00:00:00Z'),
+        to: new Date('2026-12-22T00:00:00Z'),
+        search: ['Trump', '100%_sure'],
+        skip: 40,
+        take: 20,
+      })
+    ).resolves.toEqual({ posts: [{ externalPostId: '2' }], total: 41 });
+
+    const where = {
+      organizationId: 'org',
+      integrationId: 'integration',
+      publishedAt: {
+        gte: new Date('2026-09-23T00:00:00Z'),
+        lt: new Date('2026-12-22T00:00:00Z'),
+      },
+      // % and _ are escaped: they would stand for any text.
+      OR: [
+        { content: { contains: 'Trump', mode: 'insensitive' } },
+        { content: { contains: '100\\%\\_sure', mode: 'insensitive' } },
+      ],
+    };
+    expect(analytics.channelAnalyticsPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where,
+        orderBy: [{ publishedAt: 'desc' }, { externalPostId: 'desc' }],
+        skip: 40,
+        take: 20,
+      })
+    );
+    expect(analytics.channelAnalyticsPost.count).toHaveBeenCalledWith({
+      where,
+    });
+  });
+
+  it('lists every post of a channel, oldest first, when no dates or words are given', async () => {
+    const { repository, analytics } = createHarness();
+
+    await repository.listPerformancePosts('org', 'integration', {
+      oldestFirst: true,
+      skip: 0,
+      take: 100,
+    });
+
+    expect(analytics.channelAnalyticsPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { organizationId: 'org', integrationId: 'integration' },
+        orderBy: [{ publishedAt: 'asc' }, { externalPostId: 'asc' }],
+      })
+    );
   });
 
   it('returns the latest daily point per requested metric key', async () => {

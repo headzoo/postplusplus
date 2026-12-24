@@ -17,6 +17,7 @@ From a new chat you can:
 - Schedule one or many posts to multiple channels
 - Generate pictures and videos
 - Ask how many followers or subscribers a channel has (from analytics snapshots, with an as-of date—not the size of the Followers CRM list)
+- Ask it to find a channel's own posts: all of a period, those that contain certain words, or those about a topic (for channels that have a [Performance](/help/performance) page)
 - Pick channels from the left menu
 - Reopen past conversations from the threads list (beside channels)
 - Use Post++ as an MCP server (see [Settings → Developers](/help/settings#developers-and-approved-apps))
@@ -78,7 +79,7 @@ Open **Threads** (panel beside channels, or the **Threads** button on mobile) to
 
 You can connect Post++ as an MCP server from other tools (Cursor, Claude, and similar). Set that up under [Settings → Developers](/help/settings#developers-and-approved-apps) (API key, MCP client configuration). See **Settings → Public API** for MCP and Public API details.
 
-MCP clients can read a Pipeline's weekly schedule with `getPipelineSchedule` and the numbers behind a channel's Performance report with `getChannelPerformanceReport`. Changing a schedule (`updatePipelineSchedule`) works only in Post++ itself, where you are there to agree to it.
+MCP clients can read a Pipeline's weekly schedule with `getPipelineSchedule` the numbers behind a channel's Performance report with `getChannelPerformanceReport`, and a channel's collected posts, by date or by the words they contain, with `listChannelPosts`. Changing a schedule (`updatePipelineSchedule`) works only in Post++ itself, where you are there to agree to it.
 
 MCP clients can use `listPipelines` to discover each Pipeline’s reference-image metadata, then pass that Pipeline ID to `generateImageTool`. Pipeline references are used by default; set `usePipelineReferences` to `false` only for an explicitly off-brand request.
 

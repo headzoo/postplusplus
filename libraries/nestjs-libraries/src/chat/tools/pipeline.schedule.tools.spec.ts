@@ -15,6 +15,7 @@ jest.mock(
 import { PipelineScheduleGetTool } from '@gitroom/nestjs-libraries/chat/tools/pipeline.schedule.get.tool';
 import { PipelineScheduleUpdateTool } from '@gitroom/nestjs-libraries/chat/tools/pipeline.schedule.update.tool';
 import { ChannelPerformanceReportTool } from '@gitroom/nestjs-libraries/chat/tools/channel.performance.report.tool';
+import { ChannelPostsListTool } from '@gitroom/nestjs-libraries/chat/tools/channel.posts.list.tool';
 
 describe('pipeline schedule and performance report tools', () => {
   const organizationId = 'org-1';
@@ -201,5 +202,88 @@ describe('pipeline schedule and performance report tools', () => {
       30
     );
     expect(result).toEqual({ output: report });
+  });
+
+  it("reads a channel's posts for the organization that asked", async () => {
+    const page = {
+      channel: { id: 'channel-1', name: 'Sean' },
+      timezone: 'America/New_York',
+      from: '2026-09-26',
+      to: '2026-12-24',
+      search: ['trump'],
+      total: 1,
+      page: 0,
+      limit: 300,
+      hasMore: false,
+      collected: {
+        posts: 900,
+        earliest: '2026-06-25 Thu 06:00',
+        latest: '2026-12-24 Thu 09:00',
+        numbersCollectedAt: null as string | null,
+      },
+      posts: [
+        {
+          id: '1',
+          publishedAt: '2026-12-01 Tue 10:00',
+          url: 'https://x.com/i/status/1',
+          kind: 'text',
+          source: 'platform',
+          content: 'A post about Trump',
+          impressions: 10,
+          likes: 1,
+          replies: 0,
+          reposts: 0,
+          quotes: 0,
+          bookmarks: 0,
+        },
+      ],
+    };
+    const performanceService = {
+      getPostsForAgent: jest.fn().mockResolvedValue(page),
+    };
+    const tool = new ChannelPostsListTool(performanceService as any).run();
+
+    const result = await tool.execute!(
+      {
+        integrationId: 'channel-1',
+        days: 90,
+        search: ['trump'],
+        timezone: 'America/New_York',
+        limit: 300,
+      },
+      createMcpContext('org-2')
+    );
+
+    expect(performanceService.getPostsForAgent).toHaveBeenCalledWith(
+      'org-2',
+      'channel-1',
+      {
+        days: 90,
+        search: ['trump'],
+        timezone: 'America/New_York',
+        limit: 300,
+      }
+    );
+    expect(result).toEqual({ output: page });
+  });
+
+  it('accepts days or dates for the posts of a channel, not both', () => {
+    const tool = new ChannelPostsListTool({} as any).run();
+    const parse = (query: Record<string, unknown>) =>
+      (tool.inputSchema as any).safeParse({ integrationId: 'c', ...query })
+        .success;
+
+    expect(parse({})).toBe(true);
+    expect(parse({ days: 90 })).toBe(true);
+    expect(parse({ from: '2026-09-01', to: '2026-12-24' })).toBe(true);
+    expect(parse({ from: '2026-09-01' })).toBe(true);
+    expect(parse({ days: 90, from: '2026-09-01' })).toBe(false);
+    expect(parse({ from: '2026-12-24', to: '2026-09-01' })).toBe(false);
+    expect(parse({ from: 'Sept 1' })).toBe(false);
+    expect(parse({ days: 0 })).toBe(false);
+    expect(parse({ limit: 301 })).toBe(false);
+    expect(parse({ search: ['Trump', 'pro-life'] })).toBe(true);
+    expect(parse({ search: [] })).toBe(false);
+    expect(parse({ search: ['a'] })).toBe(false);
   });
 });
