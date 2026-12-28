@@ -5,6 +5,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { PipelineService } from '@gitroom/nestjs-libraries/database/prisma/pipelines/pipeline.service';
+import { withPipelineSettings } from '@gitroom/nestjs-libraries/database/prisma/pipelines/pipeline.repository';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { AllProvidersSettings } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/all.providers.settings';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
@@ -110,6 +111,7 @@ Use listPipelines first to get the pipeline id and the exact channels required.
 You must include exactly one channelPosts entry for every channel on that pipeline (same integration ids).
 Publishing time is assigned by the pipeline schedule — do not pass a date.
 Content is queued as a draft; the pipeline will schedule it into upcoming slots.
+The pipeline fills in the settings it keeps for a channel, such as the Discord channel to post in; pass one only to use a different value for this post.
 
 Always use integrationSchema for each platform before calling this tool.
 If the tool returns errors, fix the parameters and retry without asking again.
@@ -234,12 +236,20 @@ If the tool returns errors, fix the parameters and retry without asking again.
 
             integrations[platform.integrationId] = integration;
 
-            const settings = platform.settings.reduce(
-              (acc: AllProvidersSettings, s: { key: string; value: any }) => ({
-                ...acc,
-                [s.key]: s.value,
-              }),
-              {} as AllProvidersSettings
+            const settings = withPipelineSettings(
+              platform.settings.reduce(
+                (
+                  acc: AllProvidersSettings,
+                  s: { key: string; value: any }
+                ) => ({
+                  ...acc,
+                  [s.key]: s.value,
+                }),
+                {} as AllProvidersSettings
+              ),
+              pipeline.channels.find(
+                (channel) => channel.id === platform.integrationId
+              )?.settings || {}
             );
 
             const [validation] = await this._postsService.validatePosts(

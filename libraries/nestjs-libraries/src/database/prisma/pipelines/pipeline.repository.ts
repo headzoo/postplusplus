@@ -55,6 +55,31 @@ export const pipelineQueueItemCoversIntegrations = (
     .sort()
     .join(',') === [...rootIntegrationIds].sort().join(',');
 
+type PipelineIntegrationSettings = {
+  integrationId: string;
+  settings?: string | null;
+};
+
+export const parsePipelineSettings = (
+  settings?: string | null
+): Record<string, any> => JSON.parse(settings || '{}');
+
+// Fills the settings a Pipeline keeps for a channel into one of its posts. A
+// value chosen for the post itself stays, but one that came from the previous
+// Pipeline settings follows the new ones.
+export const withPipelineSettings = (
+  settings: Record<string, any>,
+  next: Record<string, any>,
+  previous: Record<string, any> = {}
+): Record<string, any> => ({
+  ...settings,
+  ...Object.fromEntries(
+    Object.entries(next).filter(
+      ([key]) => !settings[key] || settings[key] === previous[key]
+    )
+  ),
+});
+
 export const pipelineIntegrationSelect = {
   id: true,
   internalId: true,
@@ -278,7 +303,7 @@ export class PipelineRepository {
         ...activePipelineIntegrationWhere,
         id: { in: integrationIds },
       },
-      select: { id: true },
+      select: { id: true, name: true, providerIdentifier: true },
     });
   }
 
@@ -317,7 +342,7 @@ export class PipelineRepository {
         timezone: body.timezone,
         ...(body.color !== undefined ? { color: body.color } : {}),
         integrations: {
-          create: body.integrations.map(({ id }) => ({ integrationId: id })),
+          create: this.toPipelineIntegrations(body),
         },
         ...(body.contextDocumentIds?.length
           ? {
@@ -342,6 +367,13 @@ export class PipelineRepository {
     });
   }
 
+  private toPipelineIntegrations(body: CreatePipelineDto) {
+    return body.integrations.map(({ id, settings }) => ({
+      integrationId: id,
+      ...(settings ? { settings: JSON.stringify(settings) } : {}),
+    }));
+  }
+
   async updatePipeline(orgId: string, id: string, body: UpdatePipelineDto) {
     try {
       return await this.withSerializableRetry(async (tx) => {
@@ -357,7 +389,17 @@ export class PipelineRepository {
           .map((item: any) => item.integrationId)
           .sort();
         const newIds = body.integrations.map((item) => item.id).sort();
-        const integrationsChanged = oldIds.join(',') !== newIds.join(',');
+        const nextIntegrations = this.toPipelineIntegrations(body);
+        const settingsChanged = nextIntegrations.some(
+          (next: PipelineIntegrationSettings) =>
+            existing.integrations.some(
+              (item: any) =>
+                item.integrationId === next.integrationId &&
+                (item.settings || null) !== (next.settings || null)
+            )
+        );
+        const integrationsChanged =
+          settingsChanged || oldIds.join(',') !== newIds.join(',');
         const addedIntegrationIds = newIds.filter(
           (integrationId) => !oldIds.includes(integrationId)
         );
@@ -442,9 +484,22 @@ export class PipelineRepository {
               tx,
               orgId,
               id,
-              addedIntegrationIds
+              addedIntegrationIds,
+              nextIntegrations
             )
           : [];
+        if (settingsChanged) {
+          await this.updatePostSettings(
+            tx,
+            {
+              organizationId: orgId,
+              state: { in: ['DRAFT', 'QUEUE'] },
+              pipelineQueueItem: { pipelineId: id, deletedAt: null },
+            },
+            nextIntegrations,
+            existing.integrations
+          );
+        }
 
         const pipeline = await tx.pipeline.update({
           where: { id },
@@ -456,9 +511,7 @@ export class PipelineRepository {
               ? {
                   integrations: {
                     deleteMany: {},
-                    create: body.integrations.map(({ id: integrationId }) => ({
-                      integrationId,
-                    })),
+                    create: nextIntegrations,
                   },
                 }
               : {}),
@@ -1006,6 +1059,11 @@ export class PipelineRepository {
           pipeline: { organizationId: orgId, deletedAt: null },
         },
         include: {
+          pipeline: {
+            select: {
+              integrations: { select: { integrationId: true, settings: true } },
+            },
+          },
           posts: {
             where: { parentPostId: null, deletedAt: null },
             select: { integrationId: true },
@@ -1019,7 +1077,9 @@ export class PipelineRepository {
           organizationId: orgId,
           deletedAt: null,
         },
-        include: { integrations: { select: { integrationId: true } } },
+        include: {
+          integrations: { select: { integrationId: true, settings: true } },
+        },
       });
       if (!item || !destination) {
         return null;
@@ -1048,6 +1108,12 @@ export class PipelineRepository {
         undefined,
         beforeItemId,
         afterItemId
+      );
+      await this.updatePostSettings(
+        tx,
+        { organizationId: orgId, pipelineQueueItemId: itemId },
+        destination.integrations,
+        item.pipeline?.integrations
       );
       return tx.pipelineQueueItem.update({
         where: { id: itemId },
@@ -1081,6 +1147,11 @@ export class PipelineRepository {
           pipeline: { organizationId: orgId, deletedAt: null },
         },
         include: {
+          pipeline: {
+            select: {
+              integrations: { select: { integrationId: true, settings: true } },
+            },
+          },
           posts: {
             where: { parentPostId: null, deletedAt: null },
             select: { integrationId: true },
@@ -1101,7 +1172,7 @@ export class PipelineRepository {
           deletedAt: null,
         },
         include: {
-          integrations: { select: { integrationId: true } },
+          integrations: { select: { integrationId: true, settings: true } },
           scheduleSlots: {
             orderBy: [{ dayOfWeek: 'asc' }, { minuteOfDay: 'asc' }],
           },
@@ -1128,7 +1199,7 @@ export class PipelineRepository {
       ) {
         return false;
       }
-      return this.cloneQueueItemPostsToPipeline(
+      const copied = await this.cloneQueueItemPostsToPipeline(
         tx,
         orgId,
         item.id,
@@ -1139,6 +1210,15 @@ export class PipelineRepository {
           scheduleSlots: destination.scheduleSlots,
         }
       );
+      if (copied) {
+        await this.updatePostSettings(
+          tx,
+          { organizationId: orgId, pipelineQueueItemId: copied.id },
+          destination.integrations,
+          item.pipeline?.integrations
+        );
+      }
+      return copied;
     });
   }
 
@@ -1598,7 +1678,7 @@ export class PipelineRepository {
         timezone: true,
         active: true,
         loopStartedAt: true,
-        integrations: { select: { integrationId: true } },
+        integrations: { select: { integrationId: true, settings: true } },
         scheduleSlots: {
           orderBy: [{ dayOfWeek: 'asc' }, { minuteOfDay: 'asc' }],
         },
@@ -1655,6 +1735,7 @@ export class PipelineRepository {
         pipeline.organizationId,
         pipelineId,
         missingIntegrationIds,
+        pipeline.integrations,
         looped.id
       );
     }
@@ -1773,6 +1854,7 @@ export class PipelineRepository {
     orgId: string,
     pipelineId: string,
     addedIntegrationIds: string[],
+    pipelineIntegrations: PipelineIntegrationSettings[],
     itemId?: string
   ) {
     const integrations = await tx.integration.findMany({
@@ -1816,6 +1898,11 @@ export class PipelineRepository {
       if (!providerIdentifier) {
         continue;
       }
+      const pipelineSettings = parsePipelineSettings(
+        pipelineIntegrations.find(
+          (entry) => entry.integrationId === integrationId
+        )?.settings
+      );
       for (const item of items) {
         const roots = item.posts.filter((post: any) => !post.parentPostId);
         if (
@@ -1840,7 +1927,10 @@ export class PipelineRepository {
               group: sourceRoot.group,
               state: sourceRoot.state,
               publishDate: sourceRoot.publishDate,
-              settings: JSON.stringify({ __type: providerIdentifier }),
+              settings: JSON.stringify({
+                ...pipelineSettings,
+                __type: providerIdentifier,
+              }),
               image: source.image,
               intervalInDays: source.intervalInDays,
               creationMethod: source.creationMethod,
@@ -1869,6 +1959,41 @@ export class PipelineRepository {
     }
 
     return startedPosts;
+  }
+
+  // Posts already waiting in a Pipeline follow a change of its settings.
+  private async updatePostSettings(
+    tx: any,
+    where: Prisma.PostWhereInput,
+    next: PipelineIntegrationSettings[],
+    previous: PipelineIntegrationSettings[] = []
+  ) {
+    for (const { integrationId, settings } of next) {
+      const before = previous.find(
+        (entry) => entry.integrationId === integrationId
+      )?.settings;
+      if (!settings || settings === before) {
+        continue;
+      }
+      const posts = await tx.post.findMany({
+        where: { ...where, integrationId, deletedAt: null },
+        select: { id: true, settings: true },
+      });
+      for (const post of posts) {
+        await tx.post.update({
+          where: { id: post.id },
+          data: {
+            settings: JSON.stringify(
+              withPipelineSettings(
+                parsePipelineSettings(post.settings),
+                parsePipelineSettings(settings),
+                parsePipelineSettings(before)
+              )
+            ),
+          },
+        });
+      }
+    }
   }
 
   private async cloneQueueItemPostsToPipeline(

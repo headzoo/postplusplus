@@ -173,7 +173,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       }
       setSelectedIntegrations(
         pipeline.channels.map((integration) => ({
-          settings: {},
+          settings: integration.settings || {},
           selectedIntegrations: integration,
         }))
       );

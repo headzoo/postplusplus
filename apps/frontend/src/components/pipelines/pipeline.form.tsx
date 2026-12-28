@@ -27,6 +27,7 @@ import {
   PipelineReferenceImagePicker,
 } from '@gitroom/frontend/components/pipelines/pipeline-reference-image.picker';
 import { PipelineReferenceImage } from '@gitroom/frontend/components/pipelines/pipeline.types';
+import { PipelineChannelSettings } from '@gitroom/frontend/components/pipelines/pipeline.channel.settings';
 
 dayjs.extend(timezone);
 
@@ -48,6 +49,24 @@ export const PipelineForm: FC<{
   const [selectedIntegrations, setSelectedIntegrations] = useState<
     Integrations[]
   >(pipeline?.channels?.map((channel) => ({ ...channel })) || []);
+  const [channelSettings, setChannelSettings] = useState<
+    Record<string, Record<string, any>>
+  >(
+    Object.fromEntries(
+      (pipeline?.channels || []).map((channel) => [
+        channel.id,
+        channel.settings || {},
+      ])
+    )
+  );
+  const changeChannelSettings = useCallback(
+    (integrationId: string, settings: Record<string, any>) =>
+      setChannelSettings((current) => ({
+        ...current,
+        [integrationId]: settings,
+      })),
+    []
+  );
   const [color, setColor] = useState(pipeline?.color || PIPELINE_DEFAULT_COLOR);
   const [selectedContextDocumentIds, setSelectedContextDocumentIds] = useState<
     string[]
@@ -89,6 +108,17 @@ export const PipelineForm: FC<{
       setFormError('Select at least one channel for this Pipeline.');
       return false;
     }
+    for (const integration of selectedIntegrations) {
+      const missing = integration.pipelineSettingKeys?.find(
+        (key) => !channelSettings[integration.id]?.[key]
+      );
+      if (missing) {
+        setFormError(
+          `${integration.name}: choose a ${missing} for this Pipeline.`
+        );
+        return false;
+      }
+    }
     if (
       selectedContextDocumentIds.some((id) => blockedContextDocumentIds.has(id))
     ) {
@@ -105,9 +135,10 @@ export const PipelineForm: FC<{
     return true;
   }, [
     blockedContextDocumentIds,
+    channelSettings,
     name,
     selectedContextDocumentIds,
-    selectedIntegrations.length,
+    selectedIntegrations,
     selectedReferenceImages.length,
     timezoneValue,
   ]);
@@ -124,6 +155,9 @@ export const PipelineForm: FC<{
         color,
         integrations: selectedIntegrations.map((integration) => ({
           id: integration.id,
+          ...(integration.pipelineSettingKeys?.length
+            ? { settings: channelSettings[integration.id] }
+            : {}),
         })),
         contextDocumentIds: selectedContextDocumentIds,
         referenceImageIds: selectedReferenceImages.map((image) => image.id),
@@ -150,6 +184,7 @@ export const PipelineForm: FC<{
       setSaving(false);
     }
   }, [
+    channelSettings,
     color,
     createPipeline,
     modal,
@@ -320,6 +355,16 @@ export const PipelineForm: FC<{
             Connect channels before creating a Pipeline.
           </div>
         )}
+        {selectedIntegrations
+          .filter((integration) => integration.pipelineSettingKeys?.length)
+          .map((integration) => (
+            <PipelineChannelSettings
+              key={integration.id}
+              integration={integration}
+              settings={channelSettings[integration.id] || {}}
+              onChange={changeChannelSettings}
+            />
+          ))}
       </div>
       <ContextDocumentAssignmentPicker
         selectedIds={selectedContextDocumentIds}

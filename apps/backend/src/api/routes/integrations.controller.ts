@@ -270,6 +270,7 @@ export class IntegrationsController {
             changeNickName: !!findIntegration?.changeNickname,
             customer: p.customer,
             additionalSettings: p.additionalSettings || '[]',
+            pipelineSettingKeys: findIntegration.pipelineSettingKeys || [],
             utmParams: p.utmParams || null,
             ...(profileUrl ? { profileUrl } : {}),
           };

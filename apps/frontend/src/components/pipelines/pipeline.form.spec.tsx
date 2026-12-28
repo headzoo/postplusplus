@@ -66,6 +66,16 @@ jest.mock(
     PickPlatforms: () => null,
   })
 );
+jest.mock('./pipeline.channel.settings', () => ({
+  PipelineChannelSettings: ({ integration, settings, onChange }: any) => (
+    <button
+      type="button"
+      onClick={() => onChange(integration.id, { channel: 'general' })}
+    >
+      {integration.name} posts in {settings.channel || 'nothing'}
+    </button>
+  ),
+}));
 jest.mock('./use.pipeline.create', () => ({
   useCreatePipeline: () => createPipeline,
 }));
@@ -270,6 +280,48 @@ describe('PipelineForm', () => {
         expect.objectContaining({
           contextDocumentIds: ['brand-guide'],
           referenceImageIds: ['img-a', 'img-b'],
+        })
+      )
+    );
+  });
+
+  it('asks where to post in a channel that needs it', async () => {
+    render(
+      <PipelineForm
+        pipeline={{
+          ...pipeline,
+          blockedContextDocuments: [],
+          channels: [
+            { id: 'channel' },
+            {
+              id: 'discord',
+              name: 'Splat Labs',
+              pipelineSettingKeys: ['channel'],
+              settings: {},
+            },
+          ],
+        }}
+        onSaved={jest.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      screen.getByText('Splat Labs: choose a channel for this Pipeline.')
+    ).toBeTruthy();
+    expect(updatePipeline).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Splat Labs posts in nothing'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(updatePipeline).toHaveBeenCalledWith(
+        'pipeline',
+        expect.objectContaining({
+          integrations: [
+            { id: 'channel' },
+            { id: 'discord', settings: { channel: 'general' } },
+          ],
         })
       )
     );

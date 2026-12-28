@@ -19,7 +19,7 @@ In-app: _Schedule recurring posting slots for a fixed set of channels. Queue con
 ## Create and edit a Pipeline
 
 1. Click **Create Pipeline**.
-2. Set **Pipeline name**, **Timezone**, **Pipeline color**, and **Channels**.
+2. Set **Pipeline name**, **Timezone**, **Pipeline color**, and **Channels**. For a Discord channel, also choose the channel in your server that this Pipeline posts to. Every post in the Pipeline uses it, unless you pick another one for a post in the composer.
 3. Optionally attach [context documents](/help/docs#use-with-pipelines).
 4. Optionally attach up to **three reference images** from your [media library](/help/media) (images only, not videos).
 5. **Save** — toast **Pipeline created successfully**.
@@ -99,7 +99,7 @@ This is **not** the same as Settings **Auto Post**, which posts RSS to channels 
 - **Resume** — projections continue.
 - **Delete** — the schedule is removed; queued items are **kept as drafts** on the calendar (confirm copy explains this).
 
-Changing channels may be blocked while items are still queued.
+Removing a channel is blocked while items are still queued. Adding one copies the queued posts to it. If you change where a Discord channel posts, the posts still waiting follow.
 
 ## Pipeline Schedule overview
 

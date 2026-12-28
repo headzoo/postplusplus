@@ -22,6 +22,10 @@ export interface PipelineReferenceImage {
   alt?: string;
 }
 
+export interface PipelineChannel extends Integrations {
+  settings?: Record<string, any>;
+}
+
 export interface PipelineSummary {
   id: string;
   name: string;
@@ -30,7 +34,7 @@ export interface PipelineSummary {
   active: boolean;
   loopQueue: boolean;
   scheduleRevision: number;
-  channels: Integrations[];
+  channels: PipelineChannel[];
   queueCount: number;
   nextSlot?: string;
   projectedEnqueueFor?: string;
@@ -91,7 +95,7 @@ export interface CreatePipelinePayload {
   name: string;
   timezone: string;
   color?: string;
-  integrations: { id: string }[];
+  integrations: { id: string; settings?: Record<string, any> }[];
   contextDocumentIds?: string[];
   referenceImageIds?: string[];
 }

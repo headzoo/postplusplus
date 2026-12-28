@@ -7,6 +7,7 @@ import {
   IsDefined,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
@@ -23,6 +24,12 @@ export class PipelineIntegrationDto {
   @IsString()
   @IsDefined()
   id: string;
+}
+
+export class PipelineChannelDto extends PipelineIntegrationDto {
+  @IsOptional()
+  @IsObject()
+  settings?: Record<string, any>;
 }
 
 const pipelineHexColorPattern = /^#[0-9A-Fa-f]{6}$/;
@@ -52,9 +59,9 @@ export class CreatePipelineDto {
 
   @IsArray()
   @ArrayMinSize(1)
-  @Type(() => PipelineIntegrationDto)
+  @Type(() => PipelineChannelDto)
   @ValidateNested({ each: true })
-  integrations: PipelineIntegrationDto[];
+  integrations: PipelineChannelDto[];
 
   @IsOptional()
   @IsString()

@@ -11,6 +11,7 @@ import {
   GetPipelineScheduleDto,
   MovePipelineQueueItemDto,
   MovePipelineScheduleSlotDto,
+  PipelineChannelDto,
   ReorderPipelineQueueDto,
   ReorderPipelineQueueItemDto,
   UpdatePipelineScheduleDto,
@@ -23,6 +24,7 @@ import {
 } from './pipeline.schedule';
 import {
   isEligiblePipelineReferenceImage,
+  parsePipelineSettings,
   PipelineRepository,
 } from './pipeline.repository';
 import { PipelineManager } from './pipeline.manager';
@@ -63,9 +65,10 @@ export class PipelineService {
         active: pipeline.active,
         loopQueue: !!pipeline.loopStartedAt,
         scheduleRevision: pipeline.scheduleRevision,
-        channels: pipeline.integrations.map(({ integration }) =>
-          this.toComposerIntegration(integration)
-        ),
+        channels: pipeline.integrations.map((entry) => ({
+          ...this.toComposerIntegration(entry.integration),
+          settings: parsePipelineSettings(entry.settings),
+        })),
         contextDocuments: this.toContextDocuments(
           pipeline.contextDocuments || []
         ),
@@ -255,9 +258,10 @@ export class PipelineService {
       loopQueue: !!pipeline.loopStartedAt,
       scheduleRevision: pipeline.scheduleRevision,
       scheduleSlots: this.toScheduleSlots(pipeline.scheduleSlots),
-      channels: pipeline.integrations.map(({ integration }) =>
-        this.toComposerIntegration(integration)
-      ),
+      channels: pipeline.integrations.map((entry) => ({
+        ...this.toComposerIntegration(entry.integration),
+        settings: parsePipelineSettings(entry.settings),
+      })),
       contextDocuments: this.toContextDocuments(
         pipeline.contextDocuments || []
       ),
@@ -302,9 +306,9 @@ export class PipelineService {
 
   async createPipeline(orgId: string, body: CreatePipelineDto) {
     this.validateMetadata(body);
-    await this.validateIntegrations(
+    const integrations = await this.validateIntegrations(
       orgId,
-      body.integrations.map((entry) => entry.id)
+      body.integrations
     );
     if (body.contextDocumentIds !== undefined) {
       this.validateContextDocumentIds(body.contextDocumentIds);
@@ -314,14 +318,17 @@ export class PipelineService {
       this.validateReferenceImageIds(body.referenceImageIds);
       await this.validateReferenceImages(orgId, body.referenceImageIds);
     }
-    return this._pipelineRepository.createPipeline(orgId, body);
+    return this._pipelineRepository.createPipeline(orgId, {
+      ...body,
+      integrations,
+    });
   }
 
   async updatePipeline(orgId: string, id: string, body: UpdatePipelineDto) {
     this.validateMetadata(body);
-    await this.validateIntegrations(
+    const integrations = await this.validateIntegrations(
       orgId,
-      body.integrations.map((entry) => entry.id)
+      body.integrations
     );
     if (body.contextDocumentIds !== undefined) {
       this.validateContextDocumentIds(body.contextDocumentIds);
@@ -331,11 +338,10 @@ export class PipelineService {
       this.validateReferenceImageIds(body.referenceImageIds);
       await this.validateReferenceImages(orgId, body.referenceImageIds);
     }
-    const result = await this._pipelineRepository.updatePipeline(
-      orgId,
-      id,
-      body
-    );
+    const result = await this._pipelineRepository.updatePipeline(orgId, id, {
+      ...body,
+      integrations,
+    });
     if (result === 'invalid-context-documents') {
       throw new BadRequestException(
         'Pipeline context documents must belong to the organization'
@@ -865,16 +871,43 @@ export class PipelineService {
     }
   }
 
-  private async validateIntegrations(orgId: string, integrationIds: string[]) {
+  private async validateIntegrations(
+    orgId: string,
+    channels: PipelineChannelDto[]
+  ) {
     const integrations = await this._pipelineRepository.getOwnedIntegrations(
       orgId,
-      integrationIds
+      channels.map((channel) => channel.id)
     );
-    if (integrations.length !== integrationIds.length) {
+    if (integrations.length !== channels.length) {
       throw new BadRequestException(
         'Pipeline integrations must belong to the organization and be enabled'
       );
     }
+    return channels.map(({ id, settings }) => {
+      const integration = integrations.find((item) => item.id === id);
+      const keys =
+        socialIntegrationList.find(
+          (candidate) =>
+            candidate.identifier === integration?.providerIdentifier
+        )?.pipelineSettingKeys || [];
+      const missing = keys.find((key) => !settings?.[key]);
+      if (missing) {
+        throw new BadRequestException(
+          `${integration!.name}: choose a ${missing} for this Pipeline`
+        );
+      }
+      return {
+        id,
+        ...(keys.length
+          ? {
+              settings: Object.fromEntries(
+                keys.map((key) => [key, settings![key]])
+              ),
+            }
+          : {}),
+      };
+    });
   }
 
   private validatePlacement(body: ReorderPipelineQueueItemDto) {
@@ -905,6 +938,7 @@ export class PipelineService {
       changeNickName: !!provider?.changeNickname,
       customer: integration.customer,
       additionalSettings: integration.additionalSettings || '[]',
+      pipelineSettingKeys: provider?.pipelineSettingKeys || [],
     };
   }
 

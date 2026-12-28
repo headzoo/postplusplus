@@ -11,6 +11,9 @@ import { DiscordDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-setti
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
 import FormDataUpload from 'form-data';
 
+// The most Discord takes per file in a server without boosts.
+const DISCORD_FILE_LIMIT = 20 * 1024 * 1024;
+
 export class DiscordProvider extends SocialAbstract implements SocialProvider {
   override maxConcurrentJob = 5; // Discord has generous rate limits for webhook posting
   identifier = 'discord';
@@ -22,6 +25,7 @@ export class DiscordProvider extends SocialAbstract implements SocialProvider {
     return 1980;
   }
   dto = DiscordDto;
+  pipelineSettingKeys = ['channel'];
 
   async refreshToken(refreshToken: string): Promise<AuthTokenDetails> {
     const { access_token, expires_in, refresh_token } = await (
@@ -65,7 +69,7 @@ export class DiscordProvider extends SocialAbstract implements SocialProvider {
     return {
       url: `https://discord.com/oauth2/authorize?client_id=${
         process.env.DISCORD_CLIENT_ID
-      }&permissions=377957124096&response_type=code&redirect_uri=${encodeURIComponent(
+      }&permissions=378024283136&response_type=code&redirect_uri=${encodeURIComponent(
         `${process.env.FRONTEND_URL}/integrations/social/discord`
       )}&integration_type=0&scope=bot+identify+guilds&state=${state}`,
       codeVerifier: makeId(10),
@@ -113,7 +117,9 @@ export class DiscordProvider extends SocialAbstract implements SocialProvider {
       accessToken: access_token,
       refreshToken: refresh_token,
       expiresIn: expires_in,
-      picture: `https://cdn.discordapp.com/avatars/${application.bot.id}/${application.bot.avatar}.png`,
+      picture: application.bot.avatar
+        ? `https://cdn.discordapp.com/avatars/${application.bot.id}/${application.bot.avatar}.png`
+        : '',
       username: application.bot.username,
     };
   }
@@ -140,20 +146,38 @@ export class DiscordProvider extends SocialAbstract implements SocialProvider {
   // source (size from a HEAD request) so files are never buffered in memory.
   // runStreamedUpload rebuilds the whole form per attempt (a consumed stream
   // can't be replayed) and keeps handleErrors classification.
+  // Files over Discord's limit are sent as links, which Discord shows itself.
   private async sendMessageWithMedia(
     channel: string,
     message: string,
     media: PostDetails['media']
   ) {
+    const files: { path: string; size: number }[] = [];
+    const links: string[] = [];
+    for (const { path } of media || []) {
+      const size = await this.mediaSize(path, this.identifier);
+      if (size > DISCORD_FILE_LIMIT && path.indexOf('http') === 0) {
+        links.push(path);
+      } else {
+        files.push({ path, size });
+      }
+    }
+    const content = [
+      message.replace(/\[\[\[(@.*?)]]]/g, (match, p1) => {
+        return `<${p1}>`;
+      }),
+      ...links,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
     return this.runStreamedUpload(async () => {
       const form = new FormDataUpload();
       form.append(
         'payload_json',
         JSON.stringify({
-          content: message.replace(/\[\[\[(@.*?)]]]/g, (match, p1) => {
-            return `<${p1}>`;
-          }),
-          attachments: media?.map((p, index) => ({
+          content,
+          attachments: files.map((p, index) => ({
             id: index,
             description: `Picture ${index}`,
             filename: p.path.split('/').pop(),
@@ -162,12 +186,11 @@ export class DiscordProvider extends SocialAbstract implements SocialProvider {
       );
 
       let index = 0;
-      for (const item of media || []) {
-        const fileSize = await this.mediaSize(item.path, this.identifier);
+      for (const item of files) {
         const stream = await this.mediaStream(item.path, this.identifier);
         form.append(`files[${index}]`, stream, {
           filename: item.path.split('/').pop(),
-          knownLength: fileSize,
+          knownLength: item.size,
         });
         index++;
       }
@@ -261,6 +284,29 @@ export class DiscordProvider extends SocialAbstract implements SocialProvider {
         status: 'success',
       },
     ];
+  }
+
+  // Changes the bot's picture in this server only.
+  async changeProfilePicture(id: string, accessToken: string, url: string) {
+    // The placeholder of a bot without a picture is a path in the app.
+    if (url.indexOf('http') !== 0) {
+      return { url: '' };
+    }
+
+    const image = await this.fetch(url);
+    const data = Buffer.from(await image.arrayBuffer()).toString('base64');
+    await this.fetch(`https://discord.com/api/guilds/${id}/members/@me`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN_ID}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        avatar: `data:${image.headers.get('content-type')};base64,${data}`,
+      }),
+    });
+
+    return { url };
   }
 
   async changeNickname(id: string, accessToken: string, name: string) {

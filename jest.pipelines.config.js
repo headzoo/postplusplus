@@ -62,6 +62,7 @@ module.exports = {
     '<rootDir>/libraries/nestjs-libraries/src/integrations/social/x.provider.edit.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/integrations/social/x.provider.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/integrations/social/mastodon.provider.edit.spec.ts',
+    '<rootDir>/libraries/nestjs-libraries/src/integrations/social/discord.provider.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/temporal/infinite.workflow.register.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/temporal/relationship-grade.schedule.spec.ts',
     '<rootDir>/libraries/nestjs-libraries/src/temporal/relationship-grade.schedule.service.spec.ts',

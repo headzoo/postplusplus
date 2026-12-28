@@ -915,6 +915,8 @@ export interface SocialProvider
   stripLinks?: () => boolean;
   refreshCron?: boolean;
   dto?: any;
+  /** Post settings a Pipeline chooses once for this channel, for all its posts. */
+  pipelineSettingKeys?: string[];
   maxLength: (additionalSettings?: any, settings?: any) => number;
   checkValidity(
     posts: Array<{ path: string; thumbnail?: string }[]>,

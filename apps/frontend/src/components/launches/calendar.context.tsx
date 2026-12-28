@@ -175,6 +175,7 @@ export interface Integrations {
   picture: string;
   changeProfilePicture: boolean;
   additionalSettings: string;
+  pipelineSettingKeys?: string[];
   changeNickName: boolean;
   time: {
     time: number;

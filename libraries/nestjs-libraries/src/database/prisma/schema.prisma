@@ -1082,6 +1082,7 @@ model PipelineIntegration {
   id            String      @id @default(uuid())
   pipelineId    String
   integrationId String
+  settings      String?
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
   pipeline      Pipeline    @relation(fields: [pipelineId], references: [id], onDelete: Cascade)

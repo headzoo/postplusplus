@@ -8,7 +8,9 @@ import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import {
   isActivePipelineIntegration,
+  parsePipelineSettings,
   PipelineRepository,
+  withPipelineSettings,
 } from './pipeline.repository';
 import { EnqueuePipelinePostDto } from '@gitroom/nestjs-libraries/dtos/pipelines/pipeline.dto';
 
@@ -76,10 +78,24 @@ export class PipelineManager {
       );
     }
 
-    const validations = await this._postsService.validatePosts(
-      orgId,
-      body.post.posts
-    );
+    const posts = body.post.posts.map((item) => {
+      const pipelineSettings = parsePipelineSettings(
+        pipeline.integrations.find(
+          (entry) => entry.integrationId === item.integration.id
+        )?.settings
+      );
+      return Object.keys(pipelineSettings).length
+        ? ({
+            ...item,
+            settings: withPipelineSettings(
+              item.settings || {},
+              pipelineSettings
+            ),
+          } as typeof item)
+        : item;
+    });
+
+    const validations = await this._postsService.validatePosts(orgId, posts);
     const invalid = validations.find(
       (validation: any) =>
         !validation.valid ||
@@ -108,7 +124,7 @@ export class PipelineManager {
         ...post,
         type: 'draft',
         date: new Date().toISOString(),
-        posts: body.post.posts.map((post) => ({ ...post, group })),
+        posts: posts.map((post) => ({ ...post, group })),
       },
       orgId
     );
