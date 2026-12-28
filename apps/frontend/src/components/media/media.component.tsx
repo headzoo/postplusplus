@@ -194,7 +194,7 @@ export const ShowMediaBoxModal: FC = () => {
   );
 };
 export const showMediaBox = (
-  callback: (params: { id: string; path: string }) => void
+  callback: (params: { id: string; path: string }[]) => void
 ) => {
   showModalEmitter.emit('show-modal', callback);
 };

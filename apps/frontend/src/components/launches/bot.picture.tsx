@@ -41,8 +41,10 @@ export const BotPicture: FC<{
     [nick, picture, props.mutate]
   );
   const openMedia = useCallback(() => {
-    showMediaBox((values) => {
-      setPicture(values.path);
+    showMediaBox(([media]) => {
+      if (media) {
+        setPicture(media.path);
+      }
     });
   }, []);
   return (
