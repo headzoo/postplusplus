@@ -29,8 +29,12 @@ describe('SplatLabsProvider', () => {
     await expect(provider.isAvailable('org-a')).resolves.toBe(false);
   });
 
-  it('needs no settings to find the admin and be known to it', async () => {
+  it('is for nobody until the server knows where the admin is', async () => {
     delete process.env.SPLATLABS_ADMIN_URL;
+    await expect(provider.isAvailable('org-a')).resolves.toBe(false);
+  });
+
+  it('is known to the admin without a client id or secret', async () => {
     const url = new URL(
       await provider.oauthUrl('https://app.example/back', {
         state: 'state-1',
@@ -38,7 +42,7 @@ describe('SplatLabsProvider', () => {
       })
     );
 
-    expect(url.origin).toBe('https://admin.splatlab.games');
+    expect(url.origin).toBe('https://admin.example');
     expect(url.searchParams.get('client_id')).toBe('postplusplus');
   });
 

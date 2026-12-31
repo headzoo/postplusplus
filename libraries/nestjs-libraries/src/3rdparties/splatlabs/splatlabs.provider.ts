@@ -30,16 +30,13 @@ const SOURCES: Record<string, string> = {
 
 const sourceOf = (channelType: string) => SOURCES[channelType] || 'other';
 
-// Both are only set to work with an admin other than the real one, such as
-// one on your own computer
+// Where the admin is. It is a setting, not written here, because the admin's
+// address is not public.
 const adminUrl = () =>
-  (process.env.SPLATLABS_ADMIN_URL || 'https://admin.splatlab.games').replace(
-    /\/$/,
-    ''
-  );
+  (process.env.SPLATLABS_ADMIN_URL || '').replace(/\/$/, '');
 
 // The admin knows Post++ by this name. There is no secret: each sign in is
-// proved with PKCE.
+// proved with PKCE. Only set to work with an admin on your own computer.
 const clientId = () => process.env.SPLATLABS_OAUTH_CLIENT_ID || 'postplusplus';
 
 const expired = () =>
@@ -129,8 +126,13 @@ export class SplatLabsProvider
   extends ThirdPartyAbstract
   implements ThirdPartyOAuth
 {
-  // Only for the organizations listed in SPLATLABS_ORG_IDS
+  // Only for the organizations listed in SPLATLABS_ORG_IDS, on a server that
+  // knows where the admin is
   async isAvailable(organizationId: string): Promise<boolean> {
+    if (!adminUrl()) {
+      return false;
+    }
+
     return (process.env.SPLATLABS_ORG_IDS || '')
       .split(',')
       .map((id) => id.trim())
