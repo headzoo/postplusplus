@@ -52,6 +52,7 @@ export class ConversionService {
     strategyVersion: number;
     utmParams?: string | null;
     shortLinkDomain?: string;
+    protectedLinks?: string[];
     values: { id: string; content: string }[];
   }) {
     if (!isChannelStrategyId(input.strategyId)) {
@@ -115,7 +116,8 @@ export class ConversionService {
           });
           return [[profile.clickIdParameter, clickId]];
         },
-        input.shortLinkDomain
+        input.shortLinkDomain,
+        input.protectedLinks
       )
     );
 

@@ -56,6 +56,7 @@ import { ChannelInteractionService } from '@gitroom/nestjs-libraries/database/pr
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 import { stripLinks } from '@gitroom/helpers/utils/strip.links';
 import { appendUtmParamsToText } from '@gitroom/helpers/utils/utm.params';
+import { thirdPartyProtectedLinks } from '@gitroom/nestjs-libraries/3rdparties/thirdparty.module';
 import { ConversionService } from '@gitroom/nestjs-libraries/database/prisma/conversions/conversion.service';
 import { PipelineRepository } from '@gitroom/nestjs-libraries/database/prisma/pipelines/pipeline.repository';
 import { validate } from 'class-validator';
@@ -1518,6 +1519,7 @@ export class PostsService {
         id: value.id || randomUUID(),
       }));
       let messages = (post.value || []).map((p) => p.content);
+      const protectedLinks = thirdPartyProtectedLinks();
       if (!removeLinks) {
         const integration = await this._integrationService.getIntegrationById(
           orgId,
@@ -1529,7 +1531,8 @@ export class PostsService {
             appendUtmParamsToText(
               content,
               integration.utmParams,
-              shortLinkDomain
+              shortLinkDomain,
+              protectedLinks
             )
           );
         }
@@ -1540,6 +1543,7 @@ export class PostsService {
           strategyVersion: integration.strategyVersion,
           utmParams: integration.utmParams,
           shortLinkDomain: ShortLinkService.provider?.shortLinkDomain,
+          protectedLinks,
           values: post.value.map((value, index) => ({
             id: value.id,
             content: messages[index],
@@ -1553,7 +1557,8 @@ export class PostsService {
           ? messages
           : await this._shortLinkService.convertTextToShortLinks(
               orgId,
-              messages
+              messages,
+              protectedLinks
             );
 
       post.value = (post.value || []).map((p, i) => ({

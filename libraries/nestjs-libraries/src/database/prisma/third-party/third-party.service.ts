@@ -17,6 +17,10 @@ export class ThirdPartyService {
     return this._thirdPartyRepository.getIntegrationById(org, id);
   }
 
+  updateApiKey(org: string, id: string, apiKey: string) {
+    return this._thirdPartyRepository.updateApiKey(org, id, apiKey);
+  }
+
   saveIntegration(
     org: string,
     identifier: string,

@@ -23,6 +23,7 @@ import { AgentGraphService } from '@gitroom/nestjs-libraries/agent/agent.graph.s
 import { Response } from 'express';
 import { GetUserFromRequest } from '@gitroom/nestjs-libraries/user/user.from.request';
 import { ShortLinkService } from '@gitroom/nestjs-libraries/short-linking/short.link.service';
+import { thirdPartyProtectedLinks } from '@gitroom/nestjs-libraries/3rdparties/thirdparty.module';
 import { CreateTagDto } from '@gitroom/nestjs-libraries/dtos/posts/create.tag.dto';
 import {
   AuthorizationActions,
@@ -75,7 +76,12 @@ export class PostsController {
 
   @Post('/should-shortlink')
   async shouldShortlink(@Body() body: { messages: string[] }) {
-    return { ask: this._shortLinkService.askShortLinkedin(body.messages) };
+    return {
+      ask: this._shortLinkService.askShortLinkedin(
+        body.messages,
+        thirdPartyProtectedLinks()
+      ),
+    };
   }
 
   @Post('/:id/comments')

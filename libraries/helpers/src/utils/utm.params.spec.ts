@@ -123,4 +123,42 @@ describe('utm.params', () => {
       );
     });
   });
+
+  describe('protected links', () => {
+    const protectedLinks = ['https://example.com/go/'];
+
+    it('skips a link that starts with a protected prefix', () => {
+      expect(
+        shouldSkipUrlForUtm(
+          'https://example.com/go/abc',
+          undefined,
+          protectedLinks
+        )
+      ).toBe(true);
+      expect(
+        shouldSkipUrlForUtm('https://example.com/page', 'empty', protectedLinks)
+      ).toBe(false);
+    });
+
+    it('leaves protected links alone and still tags the others', () => {
+      expect(
+        appendUtmParamsToText(
+          'https://example.com/go/abc and https://example.com/page',
+          'utm_campaign=spring',
+          undefined,
+          protectedLinks
+        )
+      ).toBe(
+        'https://example.com/go/abc and https://example.com/page?utm_campaign=spring'
+      );
+      expect(
+        appendReservedParamsToText(
+          'https://example.com/go/abc',
+          () => [['pp_click_id', 'generated']],
+          undefined,
+          protectedLinks
+        )
+      ).toBe('https://example.com/go/abc');
+    });
+  });
 });

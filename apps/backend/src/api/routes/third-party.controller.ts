@@ -11,10 +11,11 @@ import { ApiTags } from '@nestjs/swagger';
 import { ThirdPartyManager } from '@gitroom/nestjs-libraries/3rdparties/thirdparty.manager';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { Organization } from '@prisma/client';
-import { AuthService } from '@gitroom/helpers/auth/auth.service';
+import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { ImportMediaDto } from '@gitroom/nestjs-libraries/dtos/third-party/import-media.dto';
+import { ThirdPartyOAuthConnectDto } from '@gitroom/nestjs-libraries/dtos/third-party/oauth-connect.dto';
 
 @ApiTags('Third Party')
 @Controller('/third-party')
@@ -27,8 +28,68 @@ export class ThirdPartyController {
   ) {}
 
   @Get('/list')
-  async getThirdPartyList() {
-    return this._thirdPartyManager.getAllThirdParties();
+  async getThirdPartyList(@GetOrgFromRequest() organization: Organization) {
+    return this._thirdPartyManager.getAllThirdParties(organization.id);
+  }
+
+  // For a third party that is connected by signing in (`auth: 'oauth'`)
+  @Get('/:identifier/oauth/url')
+  async getOAuthUrl(
+    @GetOrgFromRequest() organization: Organization,
+    @Param('identifier') identifier: string
+  ) {
+    if (
+      !(await this._thirdPartyManager.isAvailable(identifier, organization.id))
+    ) {
+      throw new HttpException('Invalid identifier', 400);
+    }
+
+    const { url, state, codeVerifier } =
+      await this._thirdPartyManager.startOAuth(identifier);
+
+    await ioRedis.set(
+      `third-party-oauth:${state}`,
+      JSON.stringify({
+        codeVerifier,
+        identifier,
+        organizationId: organization.id,
+      }),
+      'EX',
+      600
+    );
+
+    return { url };
+  }
+
+  @Post('/:identifier/oauth/connect')
+  async connectOAuth(
+    @GetOrgFromRequest() organization: Organization,
+    @Param('identifier') identifier: string,
+    @Body() body: ThirdPartyOAuthConnectDto
+  ) {
+    const stored = await ioRedis.get(`third-party-oauth:${body.state}`);
+    if (!stored) {
+      throw new HttpException('Sign in expired, please try again', 400);
+    }
+
+    const saved = JSON.parse(stored);
+    if (
+      saved.organizationId !== organization.id ||
+      saved.identifier !== identifier ||
+      !(await this._thirdPartyManager.isAvailable(identifier, organization.id))
+    ) {
+      throw new HttpException('Invalid identifier', 400);
+    }
+
+    // The code works once, so the request can only be tried again while the
+    // exchange has not succeeded.
+    const result = await this._thirdPartyManager.completeOAuth(
+      organization.id,
+      identifier,
+      { code: body.code, codeVerifier: saved.codeVerifier }
+    );
+    await ioRedis.del(`third-party-oauth:${body.state}`);
+    return result;
   }
 
   @Get('/')
@@ -39,7 +100,7 @@ export class ThirdPartyController {
           organization.id
         )
       ).map((thirdParty) => {
-        const { description, fields, position, title, identifier } =
+        const { description, fields, position, title } =
           this._thirdPartyManager.getThirdPartyByName(thirdParty.identifier);
         return {
           ...thirdParty,
@@ -84,7 +145,7 @@ export class ThirdPartyController {
     }
 
     const loadedData = await thirdPartyInstance?.instance?.sendData(
-      AuthService.fixedDecryption(thirdParty.apiKey),
+      await this._thirdPartyManager.getApiKey(organization.id, thirdParty),
       data
     );
 
@@ -120,8 +181,12 @@ export class ThirdPartyController {
       throw new HttpException('Invalid identifier', 400);
     }
 
+    if (!this._thirdPartyManager.canCall(thirdParty.identifier, functionName)) {
+      throw new HttpException('Invalid function', 400);
+    }
+
     return thirdPartyInstance?.instance?.[functionName](
-      AuthService.fixedDecryption(thirdParty.apiKey),
+      await this._thirdPartyManager.getApiKey(organization.id, thirdParty),
       data
     );
   }
@@ -150,7 +215,7 @@ export class ThirdPartyController {
     }
 
     const downloadUrls = await thirdPartyInstance?.instance?.['importMedia']?.(
-      AuthService.fixedDecryption(thirdParty.apiKey),
+      await this._thirdPartyManager.getApiKey(organization.id, thirdParty),
       body.items
     );
 
@@ -179,7 +244,11 @@ export class ThirdPartyController {
     @Body('api') api: string
   ) {
     const thirdParty = this._thirdPartyManager.getThirdPartyByName(identifier);
-    if (!thirdParty) {
+    if (
+      !thirdParty ||
+      thirdParty.auth === 'oauth' ||
+      !(await this._thirdPartyManager.isAvailable(identifier, organization.id))
+    ) {
       throw new HttpException('Invalid identifier', 400);
     }
 

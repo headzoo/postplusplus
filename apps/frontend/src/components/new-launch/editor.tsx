@@ -80,6 +80,7 @@ import {
   GiphyGifItem,
 } from '@gitroom/frontend/components/media/gif.picker';
 import { MemeComposerButton } from '@gitroom/frontend/components/media/meme.generator';
+import { ThirdPartyComposer } from '@gitroom/frontend/components/third-parties/third-party.composer';
 import { useMediaAltPrompt } from '@gitroom/frontend/components/media/use.media.alt.prompt';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
 
@@ -965,6 +966,7 @@ export const Editor: FC<{
                           setGiphyPickerOpen(false);
                         }}
                       />
+                      <ThirdPartyComposer />
                     </div>
                   }
                   onChange={(value) => {

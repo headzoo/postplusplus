@@ -53,10 +53,16 @@ export function normalizeUtmParamsString(input: string): string | null {
   return normalized || null;
 }
 
+// protectedLinks are link prefixes that must stay as they are, for example the
+// links a third-party integration made for the post
 export function shouldSkipUrlForUtm(
   url: string,
-  shortLinkDomain?: string
+  shortLinkDomain?: string,
+  protectedLinks?: string[]
 ): boolean {
+  if (protectedLinks?.some((prefix) => url.startsWith(prefix))) {
+    return true;
+  }
   if (!shortLinkDomain || shortLinkDomain === 'empty') {
     return false;
   }
@@ -66,9 +72,10 @@ export function shouldSkipUrlForUtm(
 export function appendUtmParamsToUrl(
   url: string,
   utmParams: URLSearchParams,
-  shortLinkDomain?: string
+  shortLinkDomain?: string,
+  protectedLinks?: string[]
 ): string {
-  if (shouldSkipUrlForUtm(url, shortLinkDomain)) {
+  if (shouldSkipUrlForUtm(url, shortLinkDomain, protectedLinks)) {
     return url;
   }
 
@@ -96,9 +103,10 @@ export type ReservedUrlParams =
 export function appendReservedParamsToUrl(
   url: string,
   reservedParams: ReservedUrlParams,
-  shortLinkDomain?: string
+  shortLinkDomain?: string,
+  protectedLinks?: string[]
 ): string {
-  if (shouldSkipUrlForUtm(url, shortLinkDomain)) {
+  if (shouldSkipUrlForUtm(url, shortLinkDomain, protectedLinks)) {
     return url;
   }
 
@@ -120,20 +128,27 @@ export function appendReservedParamsToUrl(
 export function appendReservedParamsToText(
   text: string,
   getReservedParams: (url: string) => ReservedUrlParams,
-  shortLinkDomain?: string
+  shortLinkDomain?: string,
+  protectedLinks?: string[]
 ): string {
   const decoded = decodeUrlEntitiesInText(text);
   const regex = urlRegex();
 
   return decoded.replace(regex, (url) =>
-    appendReservedParamsToUrl(url, getReservedParams(url), shortLinkDomain)
+    appendReservedParamsToUrl(
+      url,
+      getReservedParams(url),
+      shortLinkDomain,
+      protectedLinks
+    )
   );
 }
 
 export function appendUtmParamsToText(
   text: string,
   utmParamsString: string | null | undefined,
-  shortLinkDomain?: string
+  shortLinkDomain?: string,
+  protectedLinks?: string[]
 ): string {
   const utmParams = utmParamsString
     ? parseUtmParamsString(utmParamsString)
@@ -146,6 +161,6 @@ export function appendUtmParamsToText(
   const regex = urlRegex();
 
   return decoded.replace(regex, (url) =>
-    appendUtmParamsToUrl(url, utmParams, shortLinkDomain)
+    appendUtmParamsToUrl(url, utmParams, shortLinkDomain, protectedLinks)
   );
 }

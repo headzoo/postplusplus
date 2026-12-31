@@ -32,7 +32,9 @@ const getProvider = (): ShortLinking => {
 export class ShortLinkService {
   static provider = getProvider();
 
-  askShortLinkedin(messages: string[]): boolean {
+  // protectedLinks are link prefixes that are never shortlinked, for example
+  // the links a third-party integration made for the post
+  askShortLinkedin(messages: string[], protectedLinks: string[] = []): boolean {
     if (ShortLinkService.provider.shortLinkDomain === 'empty') {
       return false;
     }
@@ -47,11 +49,17 @@ export class ShortLinkService {
     }
 
     return urls.some(
-      (url) => url.indexOf(ShortLinkService.provider.shortLinkDomain) === -1
+      (url) =>
+        url.indexOf(ShortLinkService.provider.shortLinkDomain) === -1 &&
+        !protectedLinks.some((prefix) => url.startsWith(prefix))
     );
   }
 
-  async convertTextToShortLinks(id: string, messagesList: string[]) {
+  async convertTextToShortLinks(
+    id: string,
+    messagesList: string[],
+    protectedLinks: string[] = []
+  ) {
     if (ShortLinkService.provider.shortLinkDomain === 'empty') {
       return messagesList;
     }
@@ -78,7 +86,10 @@ export class ShortLinkService {
         // Process each URL asynchronously
         await Promise.all(
           urls.map(async (url) => {
-            if (url.indexOf(ShortLinkService.provider.shortLinkDomain) === -1) {
+            if (
+              url.indexOf(ShortLinkService.provider.shortLinkDomain) === -1 &&
+              !protectedLinks.some((prefix) => url.startsWith(prefix))
+            ) {
               replacementMap[url] =
                 await ShortLinkService.provider.convertLinkToShortLink(id, url);
             } else {

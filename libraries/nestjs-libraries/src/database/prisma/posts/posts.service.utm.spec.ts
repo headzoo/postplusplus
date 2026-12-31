@@ -148,9 +148,13 @@ describe('PostsService channel utm params', () => {
       'WEB'
     );
 
-    expect(convertTextToShortLinks).toHaveBeenCalledWith('org-a', [
-      'Visit https://example.com/page?utm_campaign=spring&utm_track=33ed today',
-    ]);
+    expect(convertTextToShortLinks).toHaveBeenCalledWith(
+      'org-a',
+      [
+        'Visit https://example.com/page?utm_campaign=spring&utm_track=33ed today',
+      ],
+      expect.any(Array)
+    );
   });
 
   it('skips utm when the provider strips links', async () => {

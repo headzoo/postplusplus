@@ -94,6 +94,52 @@ export const ApiModal: FC<{
   );
 };
 
+// For a third party that is connected by signing in there (`auth: 'oauth'`)
+export const OAuthModal: FC<{
+  identifier: string;
+  title: string;
+}> = (props) => {
+  const { title, identifier } = props;
+  const fetch = useFetch();
+  const toaster = useToaster();
+  const t = useT();
+  const [loading, setLoading] = useState(false);
+
+  const signIn = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch(`/third-party/${identifier}/oauth/url`);
+      const body = await response.json();
+      if (!response.ok || !body?.url) {
+        throw new Error('missing url');
+      }
+      window.location.href = body.url;
+    } catch {
+      setLoading(false);
+      toaster.show(
+        t('third_party_sign_in_failed', 'Could not start the sign in'),
+        'warning'
+      );
+    }
+  }, [identifier]);
+
+  return (
+    <div className="flex flex-col gap-[16px] pt-[10px]">
+      <div className="text-[14px]">
+        {t(
+          'third_party_sign_in_description',
+          'You will sign in there and choose what Post Plus Plus may do.'
+        )}
+      </div>
+      <div>
+        <Button loading={loading} onClick={signIn}>
+          {t('third_party_sign_in_with', 'Sign in with')} {title}
+        </Button>
+      </div>
+    </div>
+  );
+};
+
 export const ThirdPartyListComponent: FC<{ reload: () => void }> = (props) => {
   const fetch = useFetch();
   const modals = useModals();
@@ -113,7 +159,16 @@ export const ThirdPartyListComponent: FC<{ reload: () => void }> = (props) => {
   });
 
   const addApiKey = useCallback(
-    (title: string, identifier: string) => () => {
+    (title: string, identifier: string, auth?: string) => () => {
+      if (auth === 'oauth') {
+        modals.openModal({
+          title: `Connect ${title}`,
+          withCloseButton: true,
+          children: <OAuthModal identifier={identifier} title={title} />,
+        });
+        return;
+      }
+
       modals.openModal({
         title: `Add API key for ${title}`,
         withCloseButton: false,
@@ -129,7 +184,7 @@ export const ThirdPartyListComponent: FC<{ reload: () => void }> = (props) => {
     <div className="grid grid-cols-4 gap-[10px] justify-items-center justify-center">
       {data?.map((p: any) => (
         <div
-          onClick={addApiKey(p.title, p.identifier)}
+          onClick={addApiKey(p.title, p.identifier, p.auth)}
           key={p.identifier}
           className="w-full h-full p-[20px] min-h-[100px] text-[14px] bg-newTableHeader hover:bg-newTableBorder rounded-[8px] transition-all text-textColor relative flex flex-col gap-[15px] cursor-pointer"
         >

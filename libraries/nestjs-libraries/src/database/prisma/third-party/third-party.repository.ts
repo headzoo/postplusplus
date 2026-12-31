@@ -30,6 +30,13 @@ export class ThirdPartyRepository {
     });
   }
 
+  updateApiKey(org: string, id: string, apiKey: string) {
+    return this._thirdParty.model.thirdParty.update({
+      where: { id, organizationId: org },
+      data: { apiKey: AuthService.fixedEncryption(apiKey) },
+    });
+  }
+
   saveIntegration(
     org: string,
     identifier: string,

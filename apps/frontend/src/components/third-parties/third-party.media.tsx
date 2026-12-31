@@ -20,7 +20,7 @@ import { thirdPartyList } from '@gitroom/frontend/components/third-parties/third
 import { useLaunchStore } from '@gitroom/frontend/components/new-launch/store';
 import { useModals } from '@gitroom/frontend/components/layout/new-modal';
 
-const ThirdPartyContext = createContext({
+export const ThirdPartyContext = createContext({
   id: '',
   name: '',
   title: '',
