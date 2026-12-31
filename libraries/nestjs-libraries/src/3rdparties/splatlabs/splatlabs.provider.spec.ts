@@ -9,8 +9,7 @@ describe('SplatLabsProvider', () => {
     jest.clearAllMocks();
     global.fetch = fetchMock as any;
     process.env.SPLATLABS_ADMIN_URL = 'https://admin.example/';
-    process.env.SPLATLABS_OAUTH_CLIENT_ID = 'client';
-    process.env.SPLATLABS_OAUTH_CLIENT_SECRET = 'secret';
+    delete process.env.SPLATLABS_OAUTH_CLIENT_ID;
     process.env.SPLATLABS_ORG_IDS = 'org-a, org-b';
   });
 
@@ -25,13 +24,49 @@ describe('SplatLabsProvider', () => {
     await expect(provider.isAvailable('')).resolves.toBe(false);
   });
 
-  it('is for nobody until the server is set up', async () => {
-    delete process.env.SPLATLABS_OAUTH_CLIENT_SECRET;
-    await expect(provider.isAvailable('org-a')).resolves.toBe(false);
-
-    process.env.SPLATLABS_OAUTH_CLIENT_SECRET = 'secret';
+  it('is for nobody until organizations are listed', async () => {
     delete process.env.SPLATLABS_ORG_IDS;
     await expect(provider.isAvailable('org-a')).resolves.toBe(false);
+  });
+
+  it('needs no settings to find the admin and be known to it', async () => {
+    delete process.env.SPLATLABS_ADMIN_URL;
+    const url = new URL(
+      await provider.oauthUrl('https://app.example/back', {
+        state: 'state-1',
+        codeChallenge: 'challenge',
+      })
+    );
+
+    expect(url.origin).toBe('https://admin.splatlab.games');
+    expect(url.searchParams.get('client_id')).toBe('postplusplus');
+  });
+
+  it('signs in with PKCE alone, without a secret', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        access_token: 'access',
+        refresh_token: 'refresh',
+        expires_in: 3600,
+      }),
+    });
+
+    await provider.oauthTokens('code', {
+      redirectUri: 'https://app.example/back',
+      codeVerifier: 'verifier',
+    });
+
+    const [address, request] = fetchMock.mock.calls[0];
+    expect(address).toBe('https://admin.example/api/auth/oauth2/token');
+    expect(Object.fromEntries(request.body)).toEqual({
+      grant_type: 'authorization_code',
+      code: 'code',
+      redirect_uri: 'https://app.example/back',
+      code_verifier: 'verifier',
+      client_id: 'postplusplus',
+    });
   });
 
   it('sends the user to the admin with a PKCE challenge', async () => {
@@ -47,7 +82,7 @@ describe('SplatLabsProvider', () => {
     );
     expect(Object.fromEntries(url.searchParams)).toEqual({
       response_type: 'code',
-      client_id: 'client',
+      client_id: 'postplusplus',
       redirect_uri: 'https://app.example/back',
       scope: 'campaigns offline_access',
       state: 'state-1',

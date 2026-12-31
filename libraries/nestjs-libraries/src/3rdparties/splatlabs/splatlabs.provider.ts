@@ -30,8 +30,17 @@ const SOURCES: Record<string, string> = {
 
 const sourceOf = (channelType: string) => SOURCES[channelType] || 'other';
 
+// Both are only set to work with an admin other than the real one, such as
+// one on your own computer
 const adminUrl = () =>
-  (process.env.SPLATLABS_ADMIN_URL || '').replace(/\/$/, '');
+  (process.env.SPLATLABS_ADMIN_URL || 'https://admin.splatlab.games').replace(
+    /\/$/,
+    ''
+  );
+
+// The admin knows Post++ by this name. There is no secret: each sign in is
+// proved with PKCE.
+const clientId = () => process.env.SPLATLABS_OAUTH_CLIENT_ID || 'postplusplus';
 
 const expired = () =>
   new HttpException(
@@ -53,11 +62,7 @@ const token = async (
   const res = await fetch(`${adminUrl()}/api/auth/oauth2/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      ...params,
-      client_id: process.env.SPLATLABS_OAUTH_CLIENT_ID!,
-      client_secret: process.env.SPLATLABS_OAUTH_CLIENT_SECRET!,
-    }),
+    body: new URLSearchParams({ ...params, client_id: clientId() }),
   }).catch(() => {
     throw unreachable();
   });
@@ -124,17 +129,8 @@ export class SplatLabsProvider
   extends ThirdPartyAbstract
   implements ThirdPartyOAuth
 {
-  // Only for the organizations listed in SPLATLABS_ORG_IDS, on a server that
-  // has the admin's address and OAuth client.
+  // Only for the organizations listed in SPLATLABS_ORG_IDS
   async isAvailable(organizationId: string): Promise<boolean> {
-    if (
-      !adminUrl() ||
-      !process.env.SPLATLABS_OAUTH_CLIENT_ID ||
-      !process.env.SPLATLABS_OAUTH_CLIENT_SECRET
-    ) {
-      return false;
-    }
-
     return (process.env.SPLATLABS_ORG_IDS || '')
       .split(',')
       .map((id) => id.trim())
@@ -147,7 +143,7 @@ export class SplatLabsProvider
   ): Promise<string> {
     const params = new URLSearchParams({
       response_type: 'code',
-      client_id: process.env.SPLATLABS_OAUTH_CLIENT_ID!,
+      client_id: clientId(),
       redirect_uri: redirectUri,
       scope: SCOPE,
       state: data.state,
@@ -189,8 +185,7 @@ export class SplatLabsProvider
       body: new URLSearchParams({
         token: refreshToken,
         token_type_hint: 'refresh_token',
-        client_id: process.env.SPLATLABS_OAUTH_CLIENT_ID!,
-        client_secret: process.env.SPLATLABS_OAUTH_CLIENT_SECRET!,
+        client_id: clientId(),
       }),
     });
   }
